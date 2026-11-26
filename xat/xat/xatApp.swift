@@ -6,16 +6,23 @@
 //
 
 import SwiftUI
-import CoreData
 
 @main
 struct xatApp: App {
-    let persistenceController = PersistenceController.shared
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var store = ChatStore()
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .environment(\.managedObjectContext, persistenceController.container.viewContext)
+            ChatListView()
+                .environment(store)
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    switch phase {
+                    case .active: store.activate()
+                    case .background: store.deactivate()
+                    default: break
+                    }
+                }
         }
     }
 }
