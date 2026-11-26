@@ -154,19 +154,20 @@ checksum mismatch give `E2EE_ERR_FORMAT`.
 
 ## Behaviour of the Python reference, and how the port handles it
 
-1. **Decryption in `protocol.py` is not transactional.** `_decrypt_he` advances `CKr`/`Nr`,
-   stores skipped keys and performs the DH ratchet **before** the MAC is checked. `_try_skipped_he`
-   deletes the skipped key **before** decrypting. Notes at a PBB address are public, and
-   `/addnote` accepts any `to`. So any participant can copy the encrypted header of a genuine
-   note and post it at the same address with a garbage ciphertext. A Python receiver that
-   processes the junk note first consumes the message key, so the genuine note then fails.
-   The middleware swallows the exception, does not add the note to `seen_hashes`, and retries it
-   on every poll, which pushes the chain further out of sync each time. A replayed old note
-   whose header still decrypts under `HKr` has the same effect. This is a denial-of-service bug,
-   not a confidentiality bug. The **C port fixes it** (snapshot/rollback) **without any wire change**:
-   a junk note returns `E2EE_ERR_AUTH` and leaves the state intact. **App requirement:** try every
-   note found at the current receive address until one decrypts, as `inbox_for` does, rather
-   than only the first.
+1. **Decryption in `protocol.py` was not transactional** (fixed in the Python reference by
+   commit `dab1093`, which snapshots and restores the state; the text below describes the
+   earlier behaviour). `_decrypt_he` advanced `CKr`/`Nr`,
+   stored skipped keys and performed the DH ratchet **before** the MAC was checked, and
+   `_try_skipped_he` deleted the skipped key **before** decrypting. Notes at a PBB address are
+   public, and `/addnote` accepts any `to`. So any participant could copy the encrypted header of
+   a genuine note and post it at the same address with a garbage ciphertext. A receiver that
+   processed the junk note first consumed the message key, so the genuine note then failed, and
+   the middleware retried the junk note on every poll, pushing the chain further out of sync.
+   A replayed old note whose header still decrypted under `HKr` had the same effect. This was a
+   denial-of-service bug, not a confidentiality bug. The **C port has the same protection**
+   (snapshot/rollback) **with no wire change**: a junk note returns `E2EE_ERR_AUTH` and leaves
+   the state intact. **App requirement:** try every note found at the current receive address
+   until one decrypts, as `inbox_for` does, rather than only the first.
 2. **The address chain assumes in-order reading.** `next_address = HKDF(mk, salt=current recv address)`.
    If a message is decrypted out of order from skipped keys, the receiver derives a
    next address that the sender never used. That direction's PBB address chain then stays
@@ -180,9 +181,8 @@ checksum mismatch give `E2EE_ERR_FORMAT`.
    only 96-byte encrypted headers that decrypt to exactly 40 bytes. Python always produces
    that shape, so nothing changes for real traffic.
 5. **Counter overflow.** Python raises `OverflowError` when `n` or `pn` passes 2³²−1. C returns `E2EE_ERR_STATE`.
-6. **Unrelated to HE mode:** `_decrypt_basic(header, ciphertext, AD)` in `protocol.py` takes 3 arguments,
-   but `decrypt()` passes 4. Basic (non-HE) mode decryption is therefore broken in Python. It
-   is not used and is not ported. `DoubleRatchet.retrieve_address` derives from `CKs`
+6. **Unrelated to HE mode:** basic (non-HE) mode decryption was broken in Python (a signature
+   mismatch in `_decrypt_basic`, also fixed by `dab1093`). It is not used and is not ported. `DoubleRatchet.retrieve_address` derives from `CKs`
    rather than a message key and is never called. It is not ported.
 
 ## Security notes

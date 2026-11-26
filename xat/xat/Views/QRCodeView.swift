@@ -18,7 +18,7 @@ struct QRCodeView: View {
         }
     }
 
-    private static func makeImage(_ text: String) -> UIImage? {
+    static func makeImage(_ text: String) -> UIImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"
