@@ -171,7 +171,10 @@ class Middleware:
 	def inbox_for(self, *, seen_hashes: Optional[set[str]] = None,
 	             timeout: float = 5.0) -> list[InboxMessage]:
 	    """Devuelve los mensajes nuevos dirigidos a la dirección de recepción actual."""
-	    seen_hashes = seen_hashes or set()
+	    # `or set()` would silently replace an empty caller-supplied set and
+	    # lose the "seen" bookkeeping, so test for None explicitly.
+	    if seen_hashes is None:
+	        seen_hashes = set()
 	    inbox: list[InboxMessage] = []
 	    with self._lock:
 	        current_recv_address = self.recv_address.hex()
@@ -182,6 +185,10 @@ class Middleware:
 	            continue
 	        if note_data.get("pubkey") != current_recv_address:
 	            continue
+	        # Mark seen whether or not it decrypts: a junk/forged note must not be
+	        # retried on every poll. _decrypt_note is transactional, so a failure
+	        # leaves the ratchet state untouched.
+	        seen_hashes.add(stored_hash)
 	        plaintext = self._decrypt_note(note_data)
 	        if plaintext is None:
 	            continue
@@ -192,7 +199,6 @@ class Middleware:
 	                plaintext=plaintext,
 	            )
 	        )
-	        seen_hashes.add(stored_hash)
 	    return inbox
 
 	def watch_inbox(

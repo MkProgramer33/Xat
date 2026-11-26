@@ -235,16 +235,43 @@ class DoubleRatchet:
         return self._encrypt_he(plaintext, address, AD) if self.he \
             else self._encrypt_basic(plaintext, address, AD)
 
+    # Every field that decryption may mutate. Keys/DH objects are immutable
+    # here (new ones are created, never modified), so holding references is
+    # enough; MKSKIPPED is copied separately.
+    _STATE_FIELDS = ("DHs", "DHr", "RK", "CKs", "CKr", "Ns", "Nr", "PN",
+                     "HKs", "HKr", "NHKs", "NHKr")
+
+    def _snapshot(self):
+        snap = {f: getattr(self, f) for f in self._STATE_FIELDS}
+        snap["MKSKIPPED"] = dict(self.MKSKIPPED)
+        return snap
+
+    def _restore(self, snap):
+        for f in self._STATE_FIELDS:
+            setattr(self, f, snap[f])
+        self.MKSKIPPED = snap["MKSKIPPED"]
+
     def decrypt(self, header_or_enc, ciphertext, address, AD=b""):
         """
         Returns (plaintext, next_address).
         `address` is the address THIS message was read from; next_address is
         derived from this message's key and is where the NEXT message in the
         same direction will be written.
+
+        Transactional: if decryption fails for ANY reason (bad header, bad MAC,
+        too many skipped keys, ...) the receiver state is rolled back to what
+        it was before the call and the exception is re-raised. A forged note
+        (genuine header + junk ciphertext) therefore cannot desynchronize the
+        session.
         """
-        return self._decrypt_he(header_or_enc, ciphertext, address, AD) if self.he \
-            else self._decrypt_basic(header_or_enc, ciphertext, address, AD)
-    
+        snap = self._snapshot()
+        try:
+            return self._decrypt_he(header_or_enc, ciphertext, address, AD) if self.he \
+                else self._decrypt_basic(header_or_enc, ciphertext, address, AD)
+        except BaseException:
+            self._restore(snap)
+            raise
+
     def retrieve_address(self, address):
         return retrieve_address(self.CKs, address)
 
@@ -257,7 +284,9 @@ class DoubleRatchet:
         ad = self._concat(AD, header.serialize())
         return header, encrypt(mk, plaintext, address, ad)
 
-    def _decrypt_basic(self, header, ciphertext, AD):
+    def _decrypt_basic(self, header, ciphertext, address, AD):
+        # `address` is accepted for signature parity with header-encryption
+        # mode; basic-mode decryption does not use it (see decrypt()).
         mk = self._try_skipped_basic(header)
         if mk is None:
             if self.DHr is None or header.dh != _pub_bytes_of(self.DHr):
@@ -321,9 +350,10 @@ class DoubleRatchet:
         for (hk, n), mk in list(self.MKSKIPPED.items()):
             header = hdecrypt(hk, enc_header)
             if header is not None and header.n == n:
-                del self.MKSKIPPED[(hk, n)]
+                # Decrypt first; only consume the skipped key on success.
                 ad = self._concat(AD, enc_header)
                 pt = decrypt(mk, ciphertext, ad)
+                del self.MKSKIPPED[(hk, n)]
                 return pt, retrieve_address(mk, address)
         return None
 
