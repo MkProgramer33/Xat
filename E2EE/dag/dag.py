@@ -27,7 +27,10 @@ import random
 import time
 from typing import Dict, List, Optional, Tuple
 
+import jsonpickle
+
 from note import Note
+from fingerprinting.fingerprint import Fingerprint
 
 
 class NoteDAG:
@@ -58,6 +61,13 @@ class NoteDAG:
         self.peerstore = set()
         self.peerstore.add(host)
         self.node_id = node_id
+        self.mempool = {}
+        self.fingerprint = Fingerprint()
+
+    def add_peer(self, peer: str) -> None:
+        """Registra un peer (host:port). Ignora vacíos y el propio nodo."""
+        if peer and peer != self.host:
+            self.peerstore.add(peer)
 
     def request_mempool(self):
         for peer in self.peerstore:

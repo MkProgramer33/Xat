@@ -86,3 +86,36 @@ Este PoC **no** implementa (y solo se mencionan como evolución natural):
   indica dónde encajaría la firma sobre el hash).
 - Anclaje en una blockchain externa.
 - **Ordenamiento total**: un DAG da orden **parcial**, no un orden lineal único.
+
+## Running the node for the iOS app
+
+Un único nodo local que sirve la API que usa el middleware de la app iOS:
+
+```bash
+cd E2EE
+./run_node.sh                 # HTTPS en el puerto 8000 (por defecto)
+PORT=8001 ./run_node.sh       # otro puerto
+./run_node.sh --http          # HTTP plano, solo para depuración local
+```
+
+`run_node.sh` crea `E2EE/.venv`, instala `requirements.txt` (solo si cambió) y lanza
+`python dag/main.py -p ${PORT:-8000} "$@"`. El certificado HTTPS es autofirmado
+(`Fingerprint.ssl_context()` → `"adhoc"`), así que usa `curl -k`.
+
+Endpoints:
+
+| Método | Ruta | Descripción |
+|--------|------|-------------|
+| POST | `/addnote` | Body `{"to": "<64 hex>", "c": "<string>"}` → `{"hash": "<hash>"}` (200) |
+| GET | `/getnotesjson` | `{"notes": {<hash>: {content, parents, nonce, timestamp, pubkey}}}` |
+| GET | `/getnotesjson?to=<hex>` | Igual, filtrando por `pubkey == to` |
+| GET | `/getnotes`, `/getchilds`, `/getpeerstore`, `/addpeer?peer=` | Debug |
+
+Ejemplo:
+
+```bash
+curl -k -X POST https://localhost:8000/addnote -H 'Content-Type: application/json' \
+     -d '{"to":"aa11...(64 hex)","c":"hola"}'
+curl -k https://localhost:8000/getnotesjson
+curl -k "https://localhost:8000/getnotesjson?to=aa11...(64 hex)"
+```

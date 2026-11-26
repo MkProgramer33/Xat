@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Arranca un nodo DAG (bulletin board) para la app iOS.
+#   ./run_node.sh                 -> HTTPS en el puerto 8000 (por defecto)
+#   PORT=8001 ./run_node.sh       -> otro puerto
+#   ./run_node.sh --http          -> HTTP plano (solo depuración local)
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VENV="$HERE/.venv"
+PORT="${PORT:-8000}"
+
+if [ ! -x "$VENV/bin/python" ]; then
+  echo "[run_node] creando venv en $VENV"
+  python3 -m venv "$VENV"
+fi
+
+# Reinstala solo si requirements.txt cambió desde la última instalación.
+STAMP="$VENV/.requirements.sha"
+CUR_SHA="$(shasum -a 256 "$HERE/requirements.txt" | awk '{print $1}')"
+if [ ! -f "$STAMP" ] || [ "$(cat "$STAMP")" != "$CUR_SHA" ]; then
+  echo "[run_node] instalando dependencias"
+  "$VENV/bin/pip" install --quiet --upgrade pip
+  "$VENV/bin/pip" install --quiet -r "$HERE/requirements.txt"
+  echo "$CUR_SHA" > "$STAMP"
+fi
+
+cd "$HERE"
+exec "$VENV/bin/python" dag/main.py -p "$PORT" "$@"

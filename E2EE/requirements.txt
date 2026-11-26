@@ -1,0 +1,6 @@
+flask
+jsonpickle
+cryptography>=44,<49  # 49+ may ship no wheel for the Python 3.9 used on some machines
+pyopenssl
+curl_cffi
+requests
