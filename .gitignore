@@ -1,0 +1,15 @@
+.DS_Store
+*.pdf
+Dossier TFG Developement/
+__pycache__/
+*.pyc
+.venv/
+venv/
+node_modules/
+xcuserdata/
+DerivedData/
+build/
+*.xcframework
+*.dylib
+*.o
+*.a
