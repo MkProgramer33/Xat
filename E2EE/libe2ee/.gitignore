@@ -1,0 +1,8 @@
+# build outputs
+build/
+.build/
+.swiftpm/
+Package.resolved
+# python interop venv
+.venv/
+__pycache__/
