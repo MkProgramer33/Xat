@@ -109,6 +109,7 @@ Este PoC **no** implementa (y solo se mencionan como evolución natural):
 | ¿El nodo lo llama? | Nunca (no sirve HTTP) | Sí, cada ~3 s |
 | Sigue vivo | Repite `/register` cada ~30 s | Responde a las llamadas |
 | Se olvida | 120 s sin heartbeat (`--phone-ttl`) | 5 fallos seguidos |
+| Se identifica por | `node_id` (tras NAT las direcciones se repiten) | `addr` |
 
 Cada vuelta (~3 s), por cada peer `node`, el nodo:
 
@@ -160,7 +161,7 @@ El hash de una nota es el SHA-256 de su serialización canónica (`note.py`).
 | GET | `/inventory` | → `{"hashes": ["<hex>", ...]}` |
 | POST | `/getnotesbyhash` | `{"hashes": [...]}` → `{"notes": {hash: note_dict}}` (solo las que tiene) |
 | POST | `/putnotes` | `{"notes": [note_dict, ...]}` → `{"accepted": [hash, ...], "rejected": n}` |
-| POST | `/register` | `{"addr": "host:port", "kind": "phone"\|"node", "node_id": "..."}` → `{"self": "host:port", "peers": [{"addr","kind","node_id"}, ...]}` (sin el que llama) |
+| POST | `/register` | `{"addr": "host:port", "kind": "phone"\|"node", "node_id": "..."}` → `{"self": "host:port", "peers": [{"addr","kind","node_id"}, ...]}` (sin el que llama). Un móvil sin listener alcanzable envía `"addr": "none"` |
 | GET | `/peers` | → misma forma que `/register` |
 | GET | `/addpeer?peer=host:port` | Añade un peer `node` (debug) |
 | GET | `/getpeerstore`, `/getnotes`, `/getchilds`, `/` | Debug |

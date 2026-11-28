@@ -32,6 +32,9 @@ struct QRScannerView: UIViewControllerRepresentable {
             self.onScan = onScan
         }
 
+        // An isolated deinit crashes when back-deployed (targets below iOS 18.4).
+        nonisolated deinit {}
+
         func dataScanner(
             _ dataScanner: DataScannerViewController,
             didAdd addedItems: [RecognizedItem],

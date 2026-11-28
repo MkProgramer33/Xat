@@ -11,6 +11,10 @@
 	<key>NSCameraUsageDescription</key>
 	<string>The camera is used to scan a contact's invite QR code.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Used to reach a message node running on your local network.</string>
+	<string>Used to exchange encrypted messages directly with phones, and to reach message nodes, on your local network.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_xat._tcp</string>
+	</array>
 </dict>
 </plist>

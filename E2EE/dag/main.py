@@ -5,7 +5,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from argparse import ArgumentParser
 from flask import Flask, request, jsonify, Response
 from dag import NoteDAG, parse_note
-from p2p import KINDS, MAX_NODE_ID, PeerStore, Replicator, is_addr
+from p2p import KINDS, MAX_NODE_ID, NO_ADDR, PeerStore, Replicator, is_addr
 from threading import Thread
 import random
 import jsonpickle
@@ -127,18 +127,20 @@ def putnotes():
 
 # POST /register  body: {"addr": "host:port", "kind": "phone"|"node", "node_id": "..."}
 #   -> {"self": "host:port", "peers": [{addr, kind, node_id}, ...]}  (caller excluded)
+# A phone without a reachable listener sends "addr": "none"; phones are keyed by node_id.
 @app.route('/register', methods=['POST'])
 def register():
     payload = json_body()
     addr, kind, node_id = (payload.get(k) for k in ('addr', 'kind', 'node_id'))
-    if not is_addr(addr):
-        return jsonify({"error": "'addr' must be host:port"}), 400
     if kind not in KINDS:
         return jsonify({"error": "'kind' must be 'phone' or 'node'"}), 400
+    if not (is_addr(addr) or (kind == "phone" and addr == NO_ADDR)):
+        return jsonify({"error": "'addr' must be host:port ('none' allowed for phones)"}), 400
     if not isinstance(node_id, str) or not 0 < len(node_id) <= MAX_NODE_ID:
         return jsonify({"error": f"'node_id' must be a string of 1..{MAX_NODE_ID} chars"}), 400
     PEERS.register(addr, kind, node_id)
-    return jsonify({"self": SELF_ADDR, "peers": PEERS.advertised(exclude=addr)}), 200
+    peers = PEERS.advertised(exclude=(addr, kind, node_id))
+    return jsonify({"self": SELF_ADDR, "peers": peers}), 200
 
 
 # GET /peers -> same shape as /register's response

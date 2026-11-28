@@ -242,6 +242,22 @@ def run():
     listener.close()
     check(not connected, "no node ever connected to the phone")
 
+    # Behind NAT several phones may advertise the same address, or none at all.
+    nat = "10.0.0.2:7000"
+    twins = [{"addr": nat, "kind": "phone", "node_id": f"nat-{i}"} for i in (1, 2)]
+    quiet = [{"addr": "none", "kind": "phone", "node_id": f"quiet-{i}"} for i in (1, 2)]
+    for phone_body in twins + quiet:
+        post(A, "/register", phone_body)
+    listed = get(A, "/peers")["peers"]
+    check(all(p in listed for p in twins + quiet), "phones are keyed by node_id, not addr")
+    res = post(A, "/register", twins[0])["peers"]
+    check(twins[0] not in res and twins[1] in res, "only the calling phone is excluded")
+    post(A, "/register", {"addr": B, "kind": "phone", "node_id": "impostor"})
+    check({(p["addr"], p["kind"]) for p in get(A, "/peers")["peers"]} >= {(B, "node"), (B, "phone")},
+          "a phone cannot replace a node entry with the same addr")
+    call("POST", A, "/register", {"addr": "none", "kind": "node", "node_id": "n"}, status=400)
+    check(True, "'none' is refused for nodes")
+
     print("\n[5] --public-addr and peer exchange")
     start(D, boot=C, extra=("--public-addr", D))
     check(get(D, "/peers")["self"] == D, "node advertises --public-addr as self")

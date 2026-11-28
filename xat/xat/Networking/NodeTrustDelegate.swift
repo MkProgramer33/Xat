@@ -7,11 +7,12 @@ import Foundation
 /// middle can impersonate the node. Message contents remain end-to-end encrypted, but
 /// addresses and traffic are exposed to, and can be dropped by, that attacker.
 ///
-/// TODO: certificate (or public key) pinning once the node has a stable certificate
-/// that can be distributed out of band.
+/// TODO: certificate (or public key) pinning once nodes have stable certificates whose
+/// keys can be distributed out of band (with the seed list, and in `/peers`). Until then
+/// nodes learned through peer exchange are trusted as blindly as the seeds.
 ///
-/// Trust is overridden for the user-configured host only; every other host gets the
-/// system's default validation.
+/// Each node has its own `URLSession` and delegate, and trust is overridden for that
+/// node's host only; every other host gets the system's default validation.
 nonisolated final class NodeTrustDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
     private let trustedHost: String
 

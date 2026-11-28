@@ -4,6 +4,7 @@ struct ChatView: View {
     let conversationID: Conversation.ID
 
     @Environment(ChatStore.self) private var store
+    @Environment(PeerManager.self) private var peers
     @State private var draft = ""
     @State private var isShowingInvite = false
 
@@ -81,12 +82,16 @@ struct ChatView: View {
             if !store.hasSession(conversationID) {
                 Text("This chat's session can't be restored. Delete it and pair again.")
                     .foregroundStyle(.red)
-            } else if let error = store.storageError {
+            } else if let error = store.storageError ?? store.boardError {
                 Text(error).foregroundStyle(.red)
-            } else if let error = store.nodeErrors[conversationID] {
-                Text("Node unreachable: \(error)")
+            } else if NetworkSummary.isOnline(peers) {
+                Text(NetworkSummary.text(peers))
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("network-status")
+            } else {
+                Text("No peers reachable. Messages wait on this phone.")
                     .foregroundStyle(.orange)
-                    .lineLimit(2)
+                    .accessibilityIdentifier("network-status")
             }
         }
         .font(.caption)

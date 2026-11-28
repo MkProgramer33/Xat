@@ -1,69 +1,107 @@
 import XCTest
 
-/// Two-simulator end-to-end test against a real node. Each method is one side of one
-/// phase; `xat/scripts/e2e.sh` runs them in the right order, two at a time.
+/// Two-simulator test of the peer-to-peer network. `xat/scripts/e2e_p2p.sh` runs one
+/// method per simulator, both at once, and kills and restarts nodes between the steps.
+/// The two sides meet the script at checkpoints (files in `E2E_DIR`).
 /// They are skipped unless that script sets `E2E_DIR`.
 @MainActor
 final class EndToEndTests: XCTestCase {
     private var app: XCUIApplication!
     private let environment = ProcessInfo.processInfo.environment
+    private var side = ""
+    private var chat = ""
 
+    private let seed = "localhost:18000"
+    private let others = ["localhost:18001", "localhost:18002"]
+    private var allNodes: [String] { [seed] + others }
     private let established = "Secure session established"
     private let fromInviter = [
-        "A1 hola Bruno secret", "A2 how are you secret", "A3 see you soon secret", "A4 after relaunch secret",
+        "A1 all nodes up secret", "A2 seed node dead secret", "A3 only the lan secret", "A4 after relaunch secret",
     ]
     private let fromJoiner = [
-        "B1 hi Alice secret", "B2 fine thanks secret", "B3 bye for now secret", "B4 welcome back secret",
+        "B1 hi through nodes secret", "B2 still flowing secret", "B3 phone to phone secret", "B4 back again secret",
     ]
-    private let offline = "A5 sent while offline secret"
-    private let finalReply = "B5 got it after retry secret"
 
     override func setUp() async throws {
-        try XCTSkipUnless(environment["E2E_DIR"] != nil, "Run through xat/scripts/e2e.sh")
+        try XCTSkipUnless(environment["E2E_DIR"] != nil, "Run through xat/scripts/e2e_p2p.sh")
         continueAfterFailure = false
         app = XCUIApplication()
     }
 
-    // MARK: - Phase 1: pairing
-
     func testInviterCreatesInvite() throws {
-        app.launch()
+        launch()
         tapNewChat("Create invite")
         type("Bruno", into: app.textFields["Contact nickname"])
         tapFrontmost("Create invite")
         let copy = app.buttons["Copy"]
         XCTAssertTrue(copy.waitForExistence(timeout: 10))
-        attachScreenshot("invite")
         copy.tap()
         XCTAssertTrue(app.buttons["Copied"].waitForExistence(timeout: 5))
         app.buttons["Open chat"].tap()
         expectText("Waiting for your contact to join…")
     }
 
-    // MARK: - Phase 2: conversation (both methods run at the same time)
-
-    func testInviterConversation() throws {
-        app.launch()
-        openChat("Bruno")
+    func testInviter() throws {
+        side = "A"
+        chat = "Bruno"
+        launch()
+        openChat()
         expectText(established, timeout: 240)
-        for index in 0..<3 {
-            send(fromInviter[index])
-            expectText(fromJoiner[index])
-        }
 
-        app.terminate()
-        app.launch()
-        openChat("Bruno")
-        for text in [fromInviter[2], fromJoiner[2]] { expectText(text) }
-        send(fromInviter[3])
-        expectText(fromJoiner[3])
+        // a) every node up
+        send(fromInviter[0])
+        expectText(fromJoiner[0])
         waitForSent()
-        holdForScreenshot("inviter", chat: "Bruno", showing: fromJoiner[3])
+        peers("a", expecting: [seed: true, others[0]: true, others[1]: true], lan: true)
+        shot("a-chat")
+        checkpoint("a")
+
+        // b) the seed is dead
+        peers("b", expecting: [seed: false, others[0]: true, others[1]: true], lan: true)
+        send(fromInviter[1])
+        expectText(fromJoiner[1])
+        waitForSent()
+        shot("b-chat")
+        checkpoint("b")
+
+        // c) every node is dead
+        peers("c", expecting: [seed: false, others[0]: false, others[1]: false], lan: true)
+        // Leaving the app stops the network; coming back must reconnect over the LAN.
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 4)
+        app.activate()
+        XCTAssertTrue(app.staticTexts["End-to-end encrypted"].waitForExistence(timeout: 20))
+        send(fromInviter[2])
+        expectText(fromJoiner[2])
+        waitForSent()
+        shot("c-chat")
+        checkpoint("c")
+
+        // d) one node comes back
+        peers("d", expecting: [seed: false, others[0]: false, others[1]: true], lan: true)
+        checkpoint("d")
+
+        // e) every node is dead and the contact relaunches
+        expectText(fromJoiner[3], timeout: 240)
+        send(fromInviter[3])
+        waitForSent()
+        shot("e-chat")
+        peers("e", expecting: [seed: false, others[0]: false, others[1]: false], lan: true)
+        checkpoint("e")
     }
 
-    func testJoinerJoinsAndConverses() throws {
-        app.launch()
-        if let url = environment["E2E_NODE_URL"] { setNodeURL(url) }
+    func testJoiner() throws {
+        side = "B"
+        chat = "Alice"
+        launch()
+        // Out of the box the app knows one seed only; the others come from peer exchange.
+        openPeers()
+        expectNode(seed, reachable: true)
+        for node in others { expectNode(node, reachable: true) }
+        XCTAssertTrue(app.staticTexts["Learned nodes"].firstMatch.exists
+            || app.staticTexts["LEARNED NODES"].firstMatch.exists)
+        closePeers()
+
         tapNewChat("Join with invite")
         type("Alice", into: app.textFields["Contact nickname"])
         let paste = app.buttons["Paste"].firstMatch
@@ -73,57 +111,130 @@ final class EndToEndTests: XCTestCase {
         expectEnabled(join)
         join.tap()
         expectText(established, timeout: 60)
-        for index in 0..<4 {
-            expectText(fromInviter[index], timeout: 240)
-            send(fromJoiner[index])
-        }
+
+        // a)
+        expectText(fromInviter[0], timeout: 240)
+        send(fromJoiner[0])
         waitForSent()
-        holdForScreenshot("joiner", chat: "Alice", showing: fromJoiner[3])
-    }
+        peers("a", expecting: [seed: true, others[0]: true, others[1]: true], lan: true)
+        shot("a-chat")
+        checkpoint("a")
 
-    // MARK: - Phase 3: node down, relaunch, retry
+        // b)
+        expectText(fromInviter[1], timeout: 240)
+        send(fromJoiner[1])
+        waitForSent()
+        peers("b", expecting: [seed: false, others[0]: true, others[1]: true], lan: true)
+        shot("b-chat")
+        checkpoint("b")
 
-    func testInviterSendsWhileNodeIsDown() throws {
-        app.launch()
-        openChat("Bruno")
-        send(offline)
-        let retry = app.buttons["Not sent · Retry"]
-        XCTAssertTrue(retry.waitForExistence(timeout: 30))
+        // c)
+        expectText(fromInviter[2], timeout: 240)
+        send(fromJoiner[2])
+        waitForSent()
+        peers("c", expecting: [seed: false, others[0]: false, others[1]: false], lan: true)
+        shot("c-chat")
+        checkpoint("c")
+
+        // d)
+        peers("d", expecting: [seed: false, others[0]: false, others[1]: true], lan: true)
+        checkpoint("d")
+
+        // e) relaunch with every node down: history from disk, the contact found by Bonjour
         app.terminate()
-        app.launch()
-        openChat("Bruno")
-        expectText(offline)
-        XCTAssertTrue(retry.waitForExistence(timeout: 10), "the failed state survives a relaunch")
-        holdForScreenshot("offline", chat: "Bruno", showing: offline)
-    }
-
-    func testInviterRetries() throws {
-        app.launch()
-        openChat("Bruno")
-        let retry = app.buttons["Not sent · Retry"]
-        XCTAssertTrue(retry.waitForExistence(timeout: 10))
-        retry.tap()
-        XCTAssertTrue(retry.waitForNonExistence(timeout: 30))
+        launch()
+        openChat()
+        for text in fromInviter.prefix(3) + fromJoiner.prefix(3) { expectText(text, timeout: 10) }
+        shot("e-history")
+        send(fromJoiner[3])
+        expectText(fromInviter[3], timeout: 90)
         waitForSent()
+        shot("e-chat")
+        peers("e", expecting: [seed: false, others[0]: false, others[1]: false], lan: true, bonjour: true)
+        checkpoint("e")
     }
 
-    func testJoinerReceivesRetried() throws {
-        app.launch()
-        openChat("Alice")
-        expectText(offline, timeout: 60)
-        send(finalReply)
-        waitForSent()
-        holdForScreenshot("joiner-retry", chat: "Alice", showing: finalReply)
+    // MARK: - Meeting the script
+
+    /// Asks the script for a screenshot of what is on screen and waits for it.
+    private func shot(_ name: String) {
+        Thread.sleep(forTimeInterval: 1.0)   // let transitions finish
+        signal("\(side)-\(name).shot", andWaitFor: "\(side)-\(name).done", timeout: 60)
     }
 
-    func testInviterReceivesFinalReply() throws {
-        app.launch()
-        openChat("Bruno")
-        expectText(finalReply, timeout: 60)
-        holdForScreenshot("inviter-retry", chat: "Bruno", showing: finalReply)
+    /// Both sides are here; the script changes the network and lets them go on.
+    private func checkpoint(_ step: String) {
+        signal("\(side).\(step).reached", andWaitFor: "go.\(step)", timeout: 420)
+    }
+
+    private func signal(_ file: String, andWaitFor answer: String, timeout: TimeInterval) {
+        guard let directory = environment["E2E_DIR"] else { return }
+        let base = URL(filePath: directory)
+        FileManager.default.createFile(atPath: base.appending(path: file).path, contents: nil)
+        let path = base.appending(path: answer).path
+        let deadline = Date().addingTimeInterval(timeout)
+        while !FileManager.default.fileExists(atPath: path) {
+            guard Date() < deadline else { return XCTFail("the script never answered \(file)") }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+    }
+
+    // MARK: - Peers screen
+
+    private func openPeers() {
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 20))
+        settings.tap()
+        let link = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Network & peers'")).firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 10))
+        link.tap()
+        XCTAssertTrue(app.navigationBars["Network"].waitForExistence(timeout: 10))
+    }
+
+    private func closePeers() {
+        app.navigationBars["Network"].buttons.firstMatch.tap()
+        let cancel = app.buttons["Cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 10))
+    }
+
+    /// From a chat: waits on the peers screen for the expected state, captures it, and
+    /// comes back to the chat.
+    private func peers(_ step: String, expecting nodes: [String: Bool], lan: Bool, bonjour: Bool = false) {
+        leaveChat()
+        openPeers()
+        for node in allNodes { expectNode(node, reachable: nodes[node] ?? false) }
+        if lan {
+            let text = bonjour ? "found by Bonjour" : "connected"
+            expect(identifier: "lan-peer", labelContaining: text, timeout: 60)
+        }
+        shot("\(step)-peers")
+        closePeers()
+        openChat()
+    }
+
+    private func expectNode(_ node: String, reachable: Bool) {
+        expect(identifier: "node \(node)", labelContaining: reachable ? "· reachable" : "unreachable", timeout: 90)
+    }
+
+    private func expect(identifier: String, labelContaining text: String, timeout: TimeInterval) {
+        let element = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", identifier, text))
+            .firstMatch
+        XCTAssertTrue(element.waitForExistence(timeout: timeout), "no \(identifier) with '\(text)'")
     }
 
     // MARK: - Helpers
+
+    private func launch() {
+        app.launch()
+        // The local-network permission, should the simulator ask for it.
+        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        if alert.waitForExistence(timeout: 3) {
+            alert.buttons["Allow"].tap()
+        }
+    }
 
     private func tapNewChat(_ item: String) {
         let menu = app.buttons["New chat"].firstMatch
@@ -144,25 +255,18 @@ final class EndToEndTests: XCTestCase {
         button.tap()
     }
 
-    private func setNodeURL(_ url: String) {
-        let settings = app.buttons["Settings"].firstMatch
-        XCTAssertTrue(settings.waitForExistence(timeout: 20))
-        settings.tap()
-        let field = app.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        // Put the cursor at the end, then replace the whole value.
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
-        let old = field.value as? String ?? ""
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + url)
-        XCTAssertEqual(field.value as? String, url)
-        app.buttons["Save"].tap()
-    }
-
-    private func openChat(_ name: String) {
-        let row = app.staticTexts[name].firstMatch
+    private func openChat() {
+        let row = app.staticTexts[chat].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 20))
         row.tap()
         XCTAssertTrue(app.staticTexts["End-to-end encrypted"].waitForExistence(timeout: 10))
+    }
+
+    private func leaveChat() {
+        let back = app.navigationBars.buttons.firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+        back.tap()
+        XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 10))
     }
 
     private func type(_ text: String, into field: XCUIElement) {
@@ -196,36 +300,13 @@ final class EndToEndTests: XCTestCase {
         wait(for: [enabled], timeout: 15)
     }
 
-    /// No message of mine is pending or failed.
+    /// Every message of mine is held by at least one peer.
     private func waitForSent() {
-        let pending = app.images.matching(NSPredicate(format: "label == 'Sending'")).firstMatch
-        XCTAssertTrue(pending.waitForNonExistence(timeout: 30))
+        let unsent = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Sending' OR label == 'Pending' OR identifier == 'pending'"))
+            .firstMatch
+        XCTAssertTrue(unsent.waitForNonExistence(timeout: 60), "a message is still waiting for a peer")
         XCTAssertFalse(app.buttons["Not sent · Retry"].exists)
-    }
-
-    private func attachScreenshot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
-
-    /// Reopens the chat (no keyboard, and what is shown comes from disk), tells the
-    /// script the screen is ready, and keeps it up until the script has captured it
-    /// with `simctl io screenshot`.
-    private func holdForScreenshot(_ name: String, chat: String, showing last: String) {
-        guard let directory = environment["E2E_DIR"] else { return }
-        app.terminate()
-        app.launch()
-        openChat(chat)
-        expectText(last, timeout: 10)
-        Thread.sleep(forTimeInterval: 1.5)   // let the transition finish
-        let base = URL(filePath: directory)
-        FileManager.default.createFile(atPath: base.appending(path: "\(name).ready").path, contents: nil)
-        let done = base.appending(path: "\(name).done").path
-        let deadline = Date().addingTimeInterval(60)
-        while !FileManager.default.fileExists(atPath: done), Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.5)
-        }
+        XCTAssertTrue(app.images.matching(NSPredicate(format: "label == 'Sent'")).firstMatch.exists)
     }
 }

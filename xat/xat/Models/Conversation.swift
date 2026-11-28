@@ -1,9 +1,8 @@
 import Foundation
 
-/// An encrypted note that has been produced but not yet confirmed by the node.
-/// A retry re-posts exactly these bytes: if the node had already stored the note,
-/// the duplicate is harmless, whereas encrypting again could desynchronise the
-/// two sides' address chains.
+/// An encrypted message that is not yet on our board with the send committed.
+/// A retry re-uses exactly these bytes: a duplicate note is harmless, whereas
+/// encrypting again could desynchronise the two sides' address chains.
 struct OutboundNote: Codable, Equatable {
     var header: Data
     var ciphertext: Data
@@ -13,7 +12,10 @@ struct OutboundNote: Codable, Equatable {
 
 struct ChatMessage: Codable, Identifiable, Equatable {
     enum Kind: String, Codable { case hello, text }
-    enum Delivery: String, Codable { case sending, sent, failed }
+    /// `sending`: not yet on our board. `pending`: on our board, no other peer is known
+    /// to have it. `sent`: at least one node or phone holds it. `failed`: it couldn't be
+    /// put on our board.
+    enum Delivery: String, Codable { case sending, pending, sent, failed }
 
     var id = UUID()
     var kind: Kind
@@ -22,8 +24,13 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     /// `nil` for received messages.
     var delivery: Delivery?
     var outbound: OutboundNote?
+    /// While pending: the mined note, kept until a peer holds it.
+    var noteHash: String?
+    var note: String?
 
     var isMine: Bool { delivery != nil }
+    /// Not yet committed to the session's send chain.
+    var isUnsent: Bool { delivery == .sending || delivery == .failed }
 }
 
 struct Conversation: Codable, Identifiable, Equatable {

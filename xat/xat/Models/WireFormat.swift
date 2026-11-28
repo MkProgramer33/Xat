@@ -29,34 +29,6 @@ struct NoteContent: Codable, Equatable {
     }
 }
 
-struct AddNoteRequest: Encodable {
-    var to: String
-    var c: String
-}
-
-struct BoardNote: Decodable {
-    var content: String
-    var pubkey: String?
-    var timestamp: Int?
-}
-
-/// `GET /getnotesjson` response. Malformed notes are dropped instead of failing the whole poll.
-struct NotesResponse: Decodable {
-    var notes: [String: BoardNote]
-
-    private struct Lossy: Decodable {
-        var note: BoardNote?
-        init(from decoder: Decoder) throws { note = try? BoardNote(from: decoder) }
-    }
-
-    private enum CodingKeys: String, CodingKey { case notes }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        notes = try container.decode([String: Lossy].self, forKey: .notes).compactMapValues(\.note)
-    }
-}
-
 /// Invites are exchanged as unpadded base64url text (and as a QR code of that text).
 enum InviteCode {
     static func encode(_ invite: Data) -> String {

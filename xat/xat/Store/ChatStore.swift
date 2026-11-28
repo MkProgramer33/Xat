@@ -2,11 +2,11 @@ import Foundation
 import Observation
 import os
 
-/// Owns conversations, their crypto sessions, persistence and networking.
+/// Owns conversations, their crypto sessions and persistence. Messages travel through
+/// this phone's copy of the bulletin board (`DagStore`); `PeerManager` and the LAN
+/// service carry the board's notes to and from other peers.
 @Observable
 final class ChatStore {
-    static let defaultNodeURL = "https://localhost:8000"
-    private static let nodeURLKey = "nodeURL"
     private static let displayNameKey = "displayName"
     private static let defaultNickname = "New contact"
 
@@ -14,9 +14,8 @@ final class ChatStore {
     /// Set when saved data exists but can't be read; nothing is written while it is set.
     private(set) var loadError: String?
     private(set) var storageError: String?
-    /// Last networking problem per conversation; cleared by the next successful poll.
-    private(set) var nodeErrors: [Conversation.ID: String] = [:]
-    private(set) var nodeURL: String
+    /// The last problem reading or writing our board.
+    private(set) var boardError: String?
 
     var displayName: String {
         didSet { defaults.set(displayName, forKey: Self.displayNameKey) }
@@ -25,12 +24,14 @@ final class ChatStore {
     @ObservationIgnored private let factory: SecureSessionFactory
     @ObservationIgnored private let file: StateFile
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private let pollInterval: Duration
-    @ObservationIgnored private var client: NodeClient
+    @ObservationIgnored private let dag: DagStore
+    @ObservationIgnored private let recheckInterval: Duration
     @ObservationIgnored private var sessions: [Conversation.ID: SecureSession] = [:]
-    @ObservationIgnored private var pollTasks: [Conversation.ID: Task<Void, Never>] = [:]
     @ObservationIgnored private var sendTasks: [Conversation.ID: Task<Void, Never>] = [:]
-    /// Notes that failed to decrypt or parse, so they are not retried on every poll.
+    @ObservationIgnored private var watchTasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var receiveTask: Task<Void, Never>?
+    @ObservationIgnored private var receiveRequested = false
+    /// Notes that failed to decrypt or parse, so they are not tried again.
     @ObservationIgnored private var seenHashes: [Conversation.ID: Set<String>] = [:]
     @ObservationIgnored private var isActive = false
     @ObservationIgnored private let log = Logger(subsystem: "kalokagathia.xat", category: "chat")
@@ -39,48 +40,63 @@ final class ChatStore {
         factory: SecureSessionFactory = CryptoProvider.factory,
         file: StateFile = .applicationSupport,
         defaults: UserDefaults = .standard,
-        pollInterval: Duration = .seconds(2)
+        dag: DagStore,
+        recheckInterval: Duration = .seconds(3)
     ) {
         self.factory = factory
         self.file = file
         self.defaults = defaults
-        self.pollInterval = pollInterval
-        let savedURL = defaults.string(forKey: Self.nodeURLKey) ?? Self.defaultNodeURL
-        let url = NodeClient.parse(savedURL) ?? URL(string: Self.defaultNodeURL)!
-        nodeURL = url.absoluteString
-        client = NodeClient(baseURL: url)
+        self.dag = dag
+        self.recheckInterval = recheckInterval
         displayName = defaults.string(forKey: Self.displayNameKey) ?? ""
         load()
     }
 
+    // Without this the deinit is main-actor isolated, and the back-deployed isolated
+    // deinit (targets below iOS 18.4) crashes when the object is released.
+    nonisolated deinit {}
+
     // MARK: - Lifecycle
 
-    /// Starts polling and resumes interrupted sends. Call when the app becomes active.
+    /// Starts watching the board and resumes interrupted sends. Call when the app
+    /// becomes active.
     func activate() {
-        isActive = true
         if loadError != nil { load() }
-        for conversation in conversations {
-            startPolling(conversation.id)
-            drainOutbox(conversation.id)
-        }
+        guard !isActive else { return }
+        isActive = true
+        watchTasks = [
+            Task { [weak self, dag] in
+                let events = await dag.events()
+                await self?.restorePending()
+                self?.scheduleReceive()
+                for await event in events {
+                    switch event {
+                    case .inserted: self?.scheduleReceive()
+                    case .held(let hashes): self?.markSent(hashes)
+                    }
+                }
+            },
+            // A safety net in case an event was missed or the board failed to load.
+            Task { [weak self, recheckInterval] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: recheckInterval)
+                    guard !Task.isCancelled else { return }
+                    self?.scheduleReceive()
+                    await self?.reconcileDelivery()
+                }
+            },
+        ]
+        for conversation in conversations { drainOutbox(conversation.id) }
     }
 
-    /// Stops polling. Call when the app goes to the background, where protected files
+    /// Stops watching. Call when the app goes to the background, where protected files
     /// may become unwritable.
     func deactivate() {
         isActive = false
-        pollTasks.values.forEach { $0.cancel() }
-        pollTasks = [:]
-    }
-
-    func setNodeURL(_ text: String) throws {
-        guard let url = NodeClient.parse(text) else { throw NodeError.invalidURL }
-        guard url.absoluteString != nodeURL else { return }
-        client.invalidate()
-        client = NodeClient(baseURL: url)
-        nodeURL = url.absoluteString
-        nodeErrors = [:]
-        defaults.set(nodeURL, forKey: Self.nodeURLKey)
+        watchTasks.forEach { $0.cancel() }
+        watchTasks = []
+        receiveTask?.cancel()
+        receiveTask = nil
     }
 
     // MARK: - Conversations
@@ -112,11 +128,9 @@ final class ChatStore {
     }
 
     func delete(_ id: Conversation.ID) {
-        pollTasks.removeValue(forKey: id)?.cancel()
         sendTasks.removeValue(forKey: id)?.cancel()
         sessions[id] = nil
         seenHashes[id] = nil
-        nodeErrors[id] = nil
         conversations.removeAll { $0.id == id }
         persist()
     }
@@ -137,7 +151,7 @@ final class ChatStore {
         conversations.append(conversation)
         sessions[conversation.id] = session
         persist()
-        if isActive { startPolling(conversation.id) }
+        scheduleReceive()
         return conversation.id
     }
 
@@ -161,70 +175,79 @@ final class ChatStore {
         drainOutbox(id)
     }
 
-    /// Only one send per conversation may be in flight: each note's address depends on
+    /// Only one send per conversation may be in progress: each note's address depends on
     /// the previous one having been committed.
     private func drainOutbox(_ id: Conversation.ID) {
         guard sendTasks[id] == nil, nextOutgoing(id) != nil else { return }
         sendTasks[id] = Task { [weak self] in
             while !Task.isCancelled, let self, let message = self.nextOutgoing(id) {
                 do {
-                    try await self.deliver(message, in: id)
+                    try await self.post(message, in: id)
                 } catch {
                     guard !Task.isCancelled else { break }
                     self.log.error("Send failed: \(error.localizedDescription, privacy: .public)")
-                    self.nodeErrors[id] = error.localizedDescription
-                    self.failPending(id)
+                    self.boardError = error.localizedDescription
+                    self.failUnsent(id)
                 }
             }
             if !Task.isCancelled { self?.sendTasks[id] = nil }
         }
     }
 
-    /// The oldest unsent message, unless it failed and is waiting for a retry.
+    /// The oldest uncommitted message, unless it failed and is waiting for a retry.
     private func nextOutgoing(_ id: Conversation.ID) -> ChatMessage? {
         guard sessions[id] != nil,
-              let message = conversation(id)?.messages.first(where: { $0.isMine && $0.delivery != .sent }),
+              let message = conversation(id)?.messages.first(where: \.isUnsent),
               message.delivery == .sending
         else { return nil }
         return message
     }
 
-    private func deliver(_ message: ChatMessage, in id: Conversation.ID) async throws {
+    /// Encrypts, puts the note on our board and commits the send. It doesn't wait for
+    /// the network: the message stays pending until a peer holds the note.
+    private func post(_ message: ChatMessage, in id: Conversation.ID) async throws {
         guard let session = sessions[id] else { return }
 
-        let note: OutboundNote
-        if let pending = message.outbound {
-            note = pending
+        let outbound: OutboundNote
+        if let saved = message.outbound {
+            outbound = saved
         } else {
             let payload = AppPayload(
                 type: message.kind.rawValue, text: message.text, ts: message.date.timeIntervalSince1970
             )
             let result = try session.encrypt(JSONEncoder().encode(payload))
-            note = OutboundNote(
+            outbound = OutboundNote(
                 header: result.header, ciphertext: result.ciphertext,
                 address: result.address, nextAddress: result.nextAddress
             )
-            updateMessage(message.id, in: id) { $0.outbound = note }
+            updateMessage(message.id, in: id) { $0.outbound = outbound }
         }
-        // The advanced session and the note must be on disk before the note leaves.
+        // The advanced session and the ciphertext must be on disk before the note can leave.
         try snapshot(id)
         try save()
 
-        try await client.addNote(
-            to: note.address, content: NoteContent(ciphertext: note.ciphertext, header: note.header)
+        let note = try await dag.addLocal(
+            content: NoteContent(ciphertext: outbound.ciphertext, header: outbound.header).encodedString(),
+            pubkey: outbound.address.hexString,
+            timestamp: Int64(Date().timeIntervalSince1970)
         )
         guard conversation(id) != nil else { return }
 
-        try session.commitSend(nextAddress: note.nextAddress)
+        try session.commitSend(nextAddress: outbound.nextAddress)
         updateMessage(message.id, in: id) {
-            $0.delivery = .sent
+            $0.delivery = .pending
             $0.outbound = nil
+            $0.noteHash = note.hash
+            $0.note = note.json
         }
+        boardError = nil
+        // One write: the committed session and the note, in case the board isn't saved yet.
         try snapshot(id)
         persist()
+        await reconcileDelivery()
     }
 
-    private func failPending(_ id: Conversation.ID) {
+    private func failUnsent(_ id: Conversation.ID) {
         update(id) { conversation in
             for index in conversation.messages.indices where conversation.messages[index].delivery == .sending {
                 conversation.messages[index].delivery = .failed
@@ -233,40 +256,73 @@ final class ChatStore {
         persist()
     }
 
+    /// Puts back on the board the pending notes it may have lost before saving.
+    private func restorePending() async {
+        let notes = conversations.flatMap(\.messages).filter { $0.delivery == .pending }.compactMap(\.note)
+        for note in notes {
+            do {
+                try await dag.insert(noteJSON: note, origin: .local)
+            } catch {
+                boardError = error.localizedDescription
+            }
+        }
+        await reconcileDelivery()
+    }
+
+    private func reconcileDelivery() async {
+        let pending = Set(conversations.flatMap(\.messages).filter { $0.delivery == .pending }.compactMap(\.noteHash))
+        guard !pending.isEmpty else { return }
+        markSent(await dag.held(among: pending))
+    }
+
+    private func markSent(_ hashes: Set<String>) {
+        var changed = false
+        for c in conversations.indices {
+            for m in conversations[c].messages.indices {
+                let message = conversations[c].messages[m]
+                guard message.delivery == .pending, let hash = message.noteHash, hashes.contains(hash) else { continue }
+                conversations[c].messages[m].delivery = .sent
+                conversations[c].messages[m].note = nil
+                changed = true
+            }
+        }
+        if changed { persist() }
+    }
+
     // MARK: - Receiving
 
-    private func startPolling(_ id: Conversation.ID) {
-        guard pollTasks[id] == nil, sessions[id] != nil else { return }
-        let interval = pollInterval
-        pollTasks[id] = Task { [weak self] in
-            while !Task.isCancelled {
-                // A successful decrypt advances the receive address, so look again at once.
-                let received = await self?.poll(id) ?? false
-                if !received { try? await Task.sleep(for: interval) }
+    /// Reads the board for every conversation. Calls made while a pass is running are
+    /// folded into one more pass.
+    private func scheduleReceive() {
+        guard isActive else { return }
+        receiveRequested = true
+        guard receiveTask == nil else { return }
+        receiveTask = Task { [weak self] in
+            while !Task.isCancelled, let self, self.receiveRequested {
+                self.receiveRequested = false
+                for id in self.conversations.map(\.id) {
+                    // A successful decrypt advances the receive address, so look again.
+                    while !Task.isCancelled, await self.receiveNext(id) {}
+                }
             }
+            if !Task.isCancelled { self?.receiveTask = nil }
         }
     }
 
-    /// Reads the current receive address. Returns true if a message was decrypted.
-    private func poll(_ id: Conversation.ID) async -> Bool {
+    /// Tries every note at the current receive address. Returns true if one was decrypted.
+    private func receiveNext(_ id: Conversation.ID) async -> Bool {
         guard let session = sessions[id] else { return false }
         let address = session.recvAddress
-        let notes: [String: BoardNote]
+        let notes: [(hash: String, note: DagNote)]
         do {
-            notes = try await client.notes(to: address)
+            notes = try await dag.notes(to: address.hexString)
         } catch {
-            if !Task.isCancelled { nodeErrors[id] = error.localizedDescription }
+            boardError = error.localizedDescription
             return false
         }
         guard !Task.isCancelled, sessions[id] != nil, session.recvAddress == address else { return false }
-        if nodeErrors[id] != nil { nodeErrors[id] = nil }
 
-        let hex = address.hexString
-        let candidates = notes
-            .filter { $0.value.pubkey == hex && seenHashes[id]?.contains($0.key) != true }
-            .sorted { ($0.value.timestamp ?? 0, $0.key) < ($1.value.timestamp ?? 0, $1.key) }
-
-        for (hash, note) in candidates {
+        for (hash, note) in notes where seenHashes[id]?.contains(hash) != true {
             do {
                 let content = try NoteContent(string: note.content)
                 let plaintext = try session.decrypt(header: content.header, ciphertext: content.ciphertext)
@@ -341,6 +397,13 @@ final class ChatStore {
         } catch {
             loadError = "Saved chats can't be read: \(error.localizedDescription)"
             return
+        }
+        // Whatever failed before (including sends of earlier versions, which posted to one
+        // node) only needs the local board now, so try it again.
+        for c in conversations.indices {
+            for m in conversations[c].messages.indices where conversations[c].messages[m].delivery == .failed {
+                conversations[c].messages[m].delivery = .sending
+            }
         }
         for conversation in conversations {
             do {

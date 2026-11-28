@@ -2,27 +2,21 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(ChatStore.self) private var store
+    @Environment(PeerManager.self) private var peers
     @Environment(\.dismiss) private var dismiss
-    @State private var nodeURL = ""
     @State private var displayName = ""
-    @State private var errorMessage: String?
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextField(ChatStore.defaultNodeURL, text: $nodeURL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Button("Use default") { nodeURL = ChatStore.defaultNodeURL }
-                } header: {
-                    Text("Node URL")
-                } footer: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
-                        Text("Development mode: this node's certificate is accepted without verification. On a real device, use your computer's local IP address.")
+                    NavigationLink {
+                        PeersView()
+                    } label: {
+                        LabeledContent("Network & peers", value: NetworkSummary.text(peers))
                     }
+                } footer: {
+                    Text("Messages travel through public nodes and directly between phones on the same network.")
                 }
                 Section {
                     TextField("Optional", text: $displayName)
@@ -42,21 +36,25 @@ struct SettingsView: View {
                     Button("Save", action: save)
                 }
             }
-            .onAppear {
-                nodeURL = store.nodeURL
-                displayName = store.displayName
-            }
-            .onChange(of: nodeURL) { errorMessage = nil }
+            .onAppear { displayName = store.displayName }
         }
     }
 
     private func save() {
-        do {
-            try store.setNodeURL(nodeURL)
-            store.displayName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-            dismiss()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        store.displayName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        dismiss()
+    }
+}
+
+/// How well connected the phone is, in a few words.
+enum NetworkSummary {
+    static func isOnline(_ peers: PeerManager) -> Bool {
+        peers.reachableNodes > 0 || !peers.lan.peers.isEmpty
+    }
+
+    static func text(_ peers: PeerManager) -> String {
+        guard isOnline(peers) else { return "No peers" }
+        let nodes = peers.reachableNodes
+        return "\(nodes) node\(nodes == 1 ? "" : "s") · \(peers.lan.peers.count) nearby"
     }
 }

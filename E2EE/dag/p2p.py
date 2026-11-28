@@ -7,7 +7,9 @@ la LAN hacen además gossip entre sí. Cualquier nodo sirve de entrada: todos an
 todos los nodos que conocen. De ahí dos reglas:
 
   * Un peer `phone` NO sirve HTTP: el nodo nunca lo llama. Vive mientras renueve su
-    registro (heartbeat) y se olvida pasado `phone_ttl` sin noticias.
+    registro (heartbeat) y se olvida pasado `phone_ttl` sin noticias. Se identifica por
+    su `node_id`, no por su dirección: detrás de un NAT varios móviles pueden anunciar la
+    misma, y uno sin listener en la LAN anuncia `"none"`.
   * Un peer `node` se contacta en cada vuelta del bucle de réplica y se olvida tras
     `max_failures` fallos seguidos.
 """
@@ -18,12 +20,13 @@ import re
 import threading
 import time
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from dag import NoteDAG, is_hash, parse_note
 
 KINDS = ("phone", "node")
 MAX_NODE_ID = 128
+NO_ADDR = "none"  # dirección de un móvil sin listener alcanzable
 FETCH_BATCH = 50  # notas por petición /getnotesbyhash
 _ADDR = re.compile(r"(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+(?:%[A-Za-z0-9._-]+)?\]):([0-9]{1,5})")
 
@@ -48,6 +51,14 @@ class Peer:
         return {"addr": self.addr, "kind": self.kind, "node_id": self.node_id}
 
 
+def _key(addr: str, kind: str, node_id: str) -> str:
+    """Clave en la tabla: los nodos por dirección, los móviles por `node_id`.
+
+    El espacio no puede aparecer en una dirección, así que las claves no chocan.
+    """
+    return f"phone {node_id}" if kind == "phone" else addr
+
+
 class PeerStore:
     """Tabla de peers, segura entre hilos. Nunca contiene al propio nodo."""
 
@@ -58,7 +69,7 @@ class PeerStore:
         self.phone_ttl = phone_ttl
         self.max_failures = max_failures
         self.dead_ttl = dead_ttl
-        self._peers: Dict[str, Peer] = {}
+        self._peers: Dict[str, Peer] = {}  # clave: ver `_key`
         # Nodos podados: addr -> instante. Mientras estén aquí se ignoran si vuelven de
         # oídas (otro nodo aún no los habrá podado) y no se anuncian. Así un nodo muerto
         # no resucita rebotando entre peerstores. Los borra cualquier señal de vida.
@@ -71,26 +82,32 @@ class PeerStore:
     def _prune_phones(self) -> None:
         """Requiere el lock."""
         limit = time.monotonic() - self.phone_ttl
-        for addr in [a for a, p in self._peers.items()
-                     if p.kind == "phone" and p.last_seen < limit]:
-            del self._peers[addr]
-            print(f"[p2p] pruned phone {addr} (no heartbeat for {self.phone_ttl:g} s)")
+        for key in [k for k, p in self._peers.items()
+                    if p.kind == "phone" and p.last_seen < limit]:
+            peer = self._peers.pop(key)
+            print(f"[p2p] pruned phone {peer.node_id!r} at {peer.addr} "
+                  f"(no heartbeat for {self.phone_ttl:g} s)")
 
     def register(self, addr: str, kind: str, node_id: str) -> None:
         """Alta o heartbeat de un peer que nos ha llamado él mismo."""
-        if self._is_self(addr, node_id):
+        # Un móvil puede anunciar cualquier dirección (p. ej. la de este nodo si el NAT
+        # coincide): solo su node_id lo identifica, y nunca desplaza a un nodo.
+        if node_id == self.self_id or (kind == "node" and addr == self.self_addr):
             return
+        key = _key(addr, kind, node_id)
         with self._lock:
-            old = self._peers.get(addr)
-            self._dead.pop(addr, None)
+            old = self._peers.get(key)
+            if kind == "node":
+                self._dead.pop(addr, None)
             if old is None:
-                print(f"[p2p] new {kind} peer {addr}")
-            if old and old.kind == kind == "node":
+                print(f"[p2p] new {kind} peer {addr}"
+                      + (f" ({node_id!r})" if kind == "phone" else ""))
+            if old and kind == "node":
                 # Que él nos llegue no prueba que nosotros lleguemos a él: los fallos
                 # solo los borra un contacto saliente con éxito.
                 old.node_id, old.last_seen = node_id, time.monotonic()
             else:
-                self._peers[addr] = Peer(addr, kind, node_id, time.monotonic())
+                self._peers[key] = Peer(addr, kind, node_id, time.monotonic())
 
     def learn_node(self, addr: str, node_id: str = "", configured: bool = False) -> None:
         """Nodo conocido de oídas (gossip) o por configuración (/addpeer, -b).
@@ -132,17 +149,21 @@ class PeerStore:
         with self._lock:
             return [a for a, p in self._peers.items() if p.kind == "node"]
 
-    def advertised(self, exclude: Optional[str] = None) -> List[dict]:
-        """Lista para /peers y /register: teléfonos vivos y todos los nodos conocidos."""
+    def advertised(self, exclude: Optional[Tuple[str, str, str]] = None) -> List[dict]:
+        """Lista para /peers y /register: teléfonos vivos y todos los nodos conocidos.
+
+        `exclude` = (addr, kind, node_id) del que llama.
+        """
+        skip = _key(*exclude) if exclude else None
         with self._lock:
             self._prune_phones()
-            return [p.to_dict() for a, p in self._peers.items()
-                    if a != exclude and a not in self._dead]
+            return [p.to_dict() for k, p in self._peers.items()
+                    if k != skip and k not in self._dead]
 
     def addrs(self) -> List[str]:
         with self._lock:
             self._prune_phones()
-            return list(self._peers)
+            return [p.addr for p in self._peers.values()]
 
 
 class Replicator:

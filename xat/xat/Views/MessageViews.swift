@@ -20,6 +20,9 @@ struct MessageBubble: View {
                 switch message.delivery {
                 case .sending:
                     Image(systemName: "clock").accessibilityLabel("Sending")
+                case .pending:
+                    Label("Pending", systemImage: "clock.arrow.circlepath")
+                        .accessibilityIdentifier("pending")
                 case .sent:
                     Image(systemName: "checkmark").accessibilityLabel("Sent")
                 case .failed:
@@ -45,7 +48,7 @@ struct SessionLine: View {
     var body: some View {
         Group {
             switch message.delivery {
-            case .sending:
+            case .sending, .pending:
                 Label("Establishing secure session…", systemImage: "hourglass")
             case .failed:
                 Button("Couldn't establish the session · Retry", systemImage: "arrow.clockwise", action: onRetry)
