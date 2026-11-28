@@ -17,25 +17,69 @@ Implementa los TRES mecanismos del PoC:
      Importante: k=2 NO limita cuántas notas se publican; solo controla la anchura
      (el número de puntas).
 
-Todo en memoria, un solo proceso, sin red. Persistencia opcional a JSON.
+Todo en memoria; la red (peers y replicación) vive aparte, en `p2p.py`. Las
+operaciones sobre el grafo están protegidas por `self.lock` porque el nodo las llama
+desde varios hilos. Persistencia opcional a JSON.
 """
 
 from __future__ import annotations
 
 import json
 import random
+import threading
 import time
-from typing import Dict, List, Optional, Tuple
-
-import jsonpickle
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from note import Note
-from fingerprinting.fingerprint import Fingerprint
+
+# Límites de una nota recibida de fuera (ver `parse_note`).
+MAX_CONTENT_BYTES = 64 * 1024
+MAX_PARENTS = 8
+_MAX_INT = 2 ** 63 - 1
+_HEX = frozenset("0123456789abcdef")
+
+
+def is_hash(value) -> bool:
+    """True si `value` es un hash de nota: 64 caracteres hex en minúscula."""
+    return isinstance(value, str) and len(value) == 64 and _HEX.issuperset(value)
+
+
+def parse_note(d) -> Note:
+    """Valida tipos y tamaños de un dict con la forma de `Note.to_dict()`.
+
+    Conserva los campos tal cual (el hash depende de ellos). NO comprueba el PoW.
+    Lanza ValueError si algo no cuadra.
+    """
+    if not isinstance(d, dict):
+        raise ValueError("note must be an object")
+    missing = {"content", "parents", "nonce", "timestamp", "pubkey"} - d.keys()
+    if missing:
+        raise ValueError(f"missing fields: {sorted(missing)}")
+
+    content, parents, pubkey = d["content"], d["parents"], d["pubkey"]
+    if not isinstance(content, str):
+        raise ValueError("content must be a string")
+    # encode() lanza UnicodeEncodeError (subclase de ValueError) con surrogates sueltos.
+    if len(content.encode("utf-8")) > MAX_CONTENT_BYTES:
+        raise ValueError("content too large")
+    if not isinstance(parents, list) or len(parents) > MAX_PARENTS:
+        raise ValueError(f"parents must be a list of at most {MAX_PARENTS}")
+    if not all(is_hash(p) for p in parents):
+        raise ValueError("every parent must be 64 lowercase hex chars")
+    if pubkey is not None and not (isinstance(pubkey, str) and is_hash(pubkey.lower())):
+        raise ValueError("pubkey must be null or 64 hex chars")
+    for name in ("nonce", "timestamp"):
+        # type() y no isinstance(): bool es subclase de int y cambiaría el hash.
+        if type(d[name]) is not int or not 0 <= d[name] <= _MAX_INT:
+            raise ValueError(f"{name} must be a non-negative integer")
+
+    return Note(content=content, parents=list(parents), nonce=d["nonce"],
+                timestamp=d["timestamp"], pubkey=pubkey)
 
 
 class NoteDAG:
     def __init__(self, difficulty: int = 3, strategy: str = "uniform",
-                 host: str = '', node_id: int = 0,rng: Optional[random.Random] = None):
+                 rng: Optional[random.Random] = None):
         """
         difficulty : nº de ceros hex iniciales exigidos al hash (PoW). 2-3 va rápido.
         strategy   : "uniform"  -> elige puntas al azar uniforme.
@@ -52,47 +96,8 @@ class NoteDAG:
         # hash -> nº de hijos (cuántas notas lo referencian como padre).
         # Una punta (tip) es una nota con child_count == 0.
         self.child_count: Dict[str, int] = {}
-
-    # ------
-    # Peer2Peer
-    # -------
-
-        self.host = host
-        self.peerstore = set()
-        self.peerstore.add(host)
-        self.node_id = node_id
-        self.mempool = {}
-        self.fingerprint = Fingerprint()
-
-    def add_peer(self, peer: str) -> None:
-        """Registra un peer (host:port). Ignora vacíos y el propio nodo."""
-        if peer and peer != self.host:
-            self.peerstore.add(peer)
-
-    def request_mempool(self):
-        for peer in self.peerstore:
-            if peer != self.host:
-                url = f'https://{peer}/getmempool'
-                try:
-                    result = self.fingerprint.get(url, timeout=5)
-                    self.mempool = jsonpickle.decode(result.text)
-
-                except Exception as e:
-                    print("Error", e)
-
-    def gossip_peerstore(self):
-        for peer in self.peerstore.copy():
-            for peer_info in self.peerstore.copy():
-                if peer != peer_info and peer != self.host:
-                    url = f'https://{peer}/addpeer?peer={peer_info}'
-                    try:
-                        #requests.get(url, verify=False)
-                        self.fingerprint.get(url)
-
-                    except Exception as e:
-                        # TODO: Prune erroring peers
-                        print("Error", e)
-
+        # Reentrante: add_note -> select_parents / insert_note.
+        self.lock = threading.RLock()
 
     # ------------------------------------------------------------------ #
     # Mecanismo 3: puntas (tips) y selección de padres
@@ -100,11 +105,13 @@ class NoteDAG:
 
     def get_tips(self) -> List[str]:
         """Puntas = notas que NINGUNA otra referencia como padre (child_count == 0)."""
-        return [h for h, n in self.child_count.items() if n == 0]
+        with self.lock:
+            return [h for h, n in self.child_count.items() if n == 0]
 
     def tip_count(self) -> int:
         """Nº actual de puntas. Es la métrica de la dinámica de convergencia."""
-        return sum(1 for c in self.child_count.values() if c == 0)
+        with self.lock:
+            return sum(1 for c in self.child_count.values() if c == 0)
 
     def _descendant_count(self, h: str) -> int:
         """Nº de descendientes (peso acumulado) de la nota `h`.
@@ -215,22 +222,64 @@ class NoteDAG:
         un lote de notas concurrentes que ya eligieron padres sobre un mismo snapshot).
         """
         if parents is None:
-            parents = self.select_parents(k=k)
+            with self.lock:
+                parents = self.select_parents(k=k)
         note = Note(
             content=content,
             parents=parents,
             timestamp=int(time.time()),
             pubkey=pubkey,
         )
-        h = self.mine(note)  # encuentra nonce válido (PoW)
-
-        # Insertar en el grafo.
-        self.notes[h] = note
-        self.child_count[h] = 0  # nace como punta (aún nadie la referencia)
-        for p in parents:
-            # Cada padre deja de ser punta (o reduce su disponibilidad como tal).
-            self.child_count[p] = self.child_count.get(p, 0) + 1
+        h = self.mine(note)  # encuentra nonce válido (PoW), fuera del lock
+        self.insert_note(h, note)
         return note
+
+    def insert_note(self, h: str, note: Note) -> bool:
+        """Inserta una nota ya minada. Idempotente: False si ya estaba.
+
+        Admite padres desconocidos (la réplica no garantiza orden): su contador de
+        hijos queda apuntado y, cuando el padre llegue, no nacerá como punta.
+        """
+        with self.lock:
+            if h in self.notes:
+                return False
+            self.notes[h] = note
+            self.child_count.setdefault(h, 0)  # 0 = punta; >0 si ya llegó algún hijo
+            for p in set(note.parents):
+                # Cada padre deja de ser punta (o reduce su disponibilidad como tal).
+                self.child_count[p] = self.child_count.get(p, 0) + 1
+            return True
+
+    def accept_note(self, note: Note) -> str:
+        """Nota ajena: comprueba el PoW con la dificultad local y la inserta sin re-minar.
+
+        Devuelve su hash (también si ya la teníamos). ValueError si el PoW no vale.
+        """
+        h = note.compute_hash()
+        if not self._meets_target(h):
+            raise ValueError("proof of work does not meet the difficulty")
+        self.insert_note(h, note)
+        return h
+
+    # --- Lecturas seguras entre hilos ---
+
+    def inventory(self) -> List[str]:
+        with self.lock:
+            return list(self.notes)
+
+    def missing(self, hashes: Iterable[str]) -> List[str]:
+        with self.lock:
+            return [h for h in dict.fromkeys(hashes) if h not in self.notes]
+
+    def notes_by_hash(self, hashes: Iterable[str]) -> Dict[str, dict]:
+        with self.lock:
+            return {h: self.notes[h].to_dict() for h in hashes if h in self.notes}
+
+    def snapshot(self, pubkey: Optional[str] = None) -> Dict[str, dict]:
+        """{hash: note_dict} de todo el DAG, o solo de las notas para `pubkey`."""
+        with self.lock:
+            return {h: n.to_dict() for h, n in self.notes.items()
+                    if pubkey is None or n.pubkey == pubkey}
 
     def verify_integrity(self) -> List[Tuple[str, str]]:
         """Recorre TODO el DAG comprobando el encadenamiento por hash.
@@ -337,6 +386,6 @@ class NoteDAG:
         # Recomputar child_count desde las relaciones de parents.
         dag.child_count = {h: 0 for h in dag.notes}
         for h, note in dag.notes.items():
-            for p in note.parents:
+            for p in set(note.parents):
                 dag.child_count[p] = dag.child_count.get(p, 0) + 1
         return dag

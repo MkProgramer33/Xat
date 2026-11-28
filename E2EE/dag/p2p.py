@@ -1,0 +1,246 @@
+"""
+p2p.py — Peers y replicación del nodo Python.
+
+Modelo: los nodos Python son pares públicos siempre encendidos; los iPhones (tras NAT,
+solo conexiones salientes) sincronizan con ellos, guardan su copia del DAG, minan y en
+la LAN hacen además gossip entre sí. Cualquier nodo sirve de entrada: todos anuncian
+todos los nodos que conocen. De ahí dos reglas:
+
+  * Un peer `phone` NO sirve HTTP: el nodo nunca lo llama. Vive mientras renueve su
+    registro (heartbeat) y se olvida pasado `phone_ttl` sin noticias.
+  * Un peer `node` se contacta en cada vuelta del bucle de réplica y se olvida tras
+    `max_failures` fallos seguidos.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import time
+from dataclasses import dataclass
+from typing import Dict, List, Optional
+
+from dag import NoteDAG, is_hash, parse_note
+
+KINDS = ("phone", "node")
+MAX_NODE_ID = 128
+FETCH_BATCH = 50  # notas por petición /getnotesbyhash
+_ADDR = re.compile(r"(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+(?:%[A-Za-z0-9._-]+)?\]):([0-9]{1,5})")
+
+
+def is_addr(value) -> bool:
+    """True si `value` es "host:port" (IPv6 entre corchetes), sin ruta ni esquema."""
+    if not isinstance(value, str) or len(value) > 262:
+        return False
+    m = _ADDR.fullmatch(value)
+    return bool(m) and 0 < int(m.group(1)) <= 65535
+
+
+@dataclass
+class Peer:
+    addr: str
+    kind: str
+    node_id: str
+    last_seen: float
+    failures: int = 0
+
+    def to_dict(self) -> dict:
+        return {"addr": self.addr, "kind": self.kind, "node_id": self.node_id}
+
+
+class PeerStore:
+    """Tabla de peers, segura entre hilos. Nunca contiene al propio nodo."""
+
+    def __init__(self, self_addr: str, self_id: str, phone_ttl: float = 120.0,
+                 max_failures: int = 5, dead_ttl: float = 300.0):
+        self.self_addr = self_addr
+        self.self_id = self_id
+        self.phone_ttl = phone_ttl
+        self.max_failures = max_failures
+        self.dead_ttl = dead_ttl
+        self._peers: Dict[str, Peer] = {}
+        # Nodos podados: addr -> instante. Mientras estén aquí se ignoran si vuelven de
+        # oídas (otro nodo aún no los habrá podado) y no se anuncian. Así un nodo muerto
+        # no resucita rebotando entre peerstores. Los borra cualquier señal de vida.
+        self._dead: Dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def _is_self(self, addr: str, node_id: str) -> bool:
+        return addr == self.self_addr or node_id == self.self_id
+
+    def _prune_phones(self) -> None:
+        """Requiere el lock."""
+        limit = time.monotonic() - self.phone_ttl
+        for addr in [a for a, p in self._peers.items()
+                     if p.kind == "phone" and p.last_seen < limit]:
+            del self._peers[addr]
+            print(f"[p2p] pruned phone {addr} (no heartbeat for {self.phone_ttl:g} s)")
+
+    def register(self, addr: str, kind: str, node_id: str) -> None:
+        """Alta o heartbeat de un peer que nos ha llamado él mismo."""
+        if self._is_self(addr, node_id):
+            return
+        with self._lock:
+            old = self._peers.get(addr)
+            self._dead.pop(addr, None)
+            if old is None:
+                print(f"[p2p] new {kind} peer {addr}")
+            if old and old.kind == kind == "node":
+                # Que él nos llegue no prueba que nosotros lleguemos a él: los fallos
+                # solo los borra un contacto saliente con éxito.
+                old.node_id, old.last_seen = node_id, time.monotonic()
+            else:
+                self._peers[addr] = Peer(addr, kind, node_id, time.monotonic())
+
+    def learn_node(self, addr: str, node_id: str = "", configured: bool = False) -> None:
+        """Nodo conocido de oídas (gossip) o por configuración (/addpeer, -b).
+
+        No pisa lo que ya hay. Uno `configured` se acepta aunque esté podado (para
+        reintentarlo), pero sigue sin anunciarse hasta que dé señales de vida.
+        """
+        if self._is_self(addr, node_id):
+            return
+        with self._lock:
+            died = self._dead.get(addr)
+            if died is not None and time.monotonic() - died > self.dead_ttl:
+                del self._dead[addr]
+                died = None
+            if addr not in self._peers and (configured or died is None):
+                self._peers[addr] = Peer(addr, "node", node_id, time.monotonic())
+
+    def success(self, addr: str) -> None:
+        with self._lock:
+            peer = self._peers.get(addr)
+            if peer and peer.kind == "node":
+                peer.failures = 0
+                peer.last_seen = time.monotonic()
+                self._dead.pop(addr, None)
+
+    def failure(self, addr: str) -> None:
+        with self._lock:
+            peer = self._peers.get(addr)
+            if not peer or peer.kind != "node":
+                return
+            peer.failures += 1
+            if peer.failures >= self.max_failures:
+                del self._peers[addr]
+                if addr not in self._dead:  # avisar una vez, no en cada reintento
+                    print(f"[p2p] pruned node {addr} after {peer.failures} failures")
+                self._dead[addr] = time.monotonic()
+
+    def node_addrs(self) -> List[str]:
+        with self._lock:
+            return [a for a, p in self._peers.items() if p.kind == "node"]
+
+    def advertised(self, exclude: Optional[str] = None) -> List[dict]:
+        """Lista para /peers y /register: teléfonos vivos y todos los nodos conocidos."""
+        with self._lock:
+            self._prune_phones()
+            return [p.to_dict() for a, p in self._peers.items()
+                    if a != exclude and a not in self._dead]
+
+    def addrs(self) -> List[str]:
+        with self._lock:
+            self._prune_phones()
+            return list(self._peers)
+
+
+class Replicator:
+    """Bucle node<->node: gossip por /register y anti-entropía por /inventory."""
+
+    def __init__(self, dag: NoteDAG, peers: PeerStore, client, scheme: str = "https",
+                 boot_node: Optional[str] = None, interval: float = 3.0,
+                 timeout: float = 5.0):
+        self.dag = dag
+        self.peers = peers
+        self.client = client  # Fingerprint: sesión curl_cffi, verify=False
+        self.scheme = scheme
+        self.boot_node = boot_node
+        self.interval = interval
+        self.timeout = timeout
+        # Ya avisados, para no repetir la misma línea en cada vuelta.
+        self._down = set()
+        self._rejected = set()
+
+    def run(self) -> None:
+        while True:
+            try:
+                self.step()
+            except Exception as e:  # el bucle no debe morir nunca
+                print(f"[p2p] replication error: {e!r}")
+            time.sleep(self.interval)
+
+    def step(self) -> None:
+        # El boot node se reintenta siempre, aunque se haya podado: si vuelve, la red
+        # se reengancha sola.
+        if self.boot_node:
+            self.peers.learn_node(self.boot_node, configured=True)
+        self.peers.advertised()  # poda de teléfonos aunque nadie consulte
+        for addr in self.peers.node_addrs():
+            try:
+                self._gossip(addr)
+                self._pull(addr)
+            except Exception as e:
+                if addr not in self._down:
+                    self._down.add(addr)
+                    print(f"[p2p] node {addr} unreachable: {_short(e)}")
+                self.peers.failure(addr)
+            else:
+                if addr in self._down:
+                    self._down.discard(addr)
+                    print(f"[p2p] node {addr} reachable again")
+                self.peers.success(addr)
+
+    def _request(self, addr: str, path: str, body: Optional[dict] = None) -> dict:
+        url = f"{self.scheme}://{addr}{path}"
+        if body is None:
+            response = self.client.get(url, timeout=self.timeout)
+        else:
+            response = self.client.post(url, json=body, timeout=self.timeout)
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, dict):
+            raise ValueError(f"unexpected response from {path}")
+        return data
+
+    def _gossip(self, addr: str) -> None:
+        """Nos presentamos al nodo y aprendemos los nodos que él conoce."""
+        data = self._request(addr, "/register", {
+            "addr": self.peers.self_addr, "kind": "node", "node_id": self.peers.self_id,
+        })
+        # Los teléfonos ajenos no se copian: su heartbeat va a un nodo concreto y
+        # copiarlos impediría que caducasen.
+        for p in data.get("peers", []):
+            if (isinstance(p, dict) and p.get("kind") == "node"
+                    and is_addr(p.get("addr")) and isinstance(p.get("node_id"), str)):
+                self.peers.learn_node(p["addr"], p["node_id"][:MAX_NODE_ID])
+
+    def _pull(self, addr: str) -> None:
+        """Descarga, valida e inserta las notas que el peer tiene y nosotros no."""
+        hashes = self._request(addr, "/inventory").get("hashes", [])
+        wanted = self.dag.missing(h for h in hashes if is_hash(h))
+        accepted = 0
+        for i in range(0, len(wanted), FETCH_BATCH):
+            batch = wanted[i:i + FETCH_BATCH]
+            notes = self._request(addr, "/getnotesbyhash", {"hashes": batch}).get("notes", {})
+            for h in batch:
+                if h not in notes:
+                    continue
+                try:
+                    note = parse_note(notes[h])
+                    if note.compute_hash() != h:
+                        raise ValueError("hash mismatch")
+                    self.dag.accept_note(note)
+                    accepted += 1
+                except ValueError as e:
+                    if h not in self._rejected:
+                        self._rejected.add(h)
+                        print(f"[p2p] rejected note {h[:12]} from {addr}: {e}")
+        if accepted:
+            print(f"[p2p] replicated {accepted} note(s) from {addr}")
+
+
+def _short(e: Exception) -> str:
+    """Primera línea del error, sin traceback."""
+    lines = str(e).splitlines()
+    return f"{type(e).__name__}: {lines[0][:120] if lines else ''}"

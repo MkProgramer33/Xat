@@ -4,10 +4,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from argparse import ArgumentParser
 from flask import Flask, request, jsonify, Response
-from dag import NoteDAG
+from dag import NoteDAG, parse_note
+from p2p import KINDS, MAX_NODE_ID, PeerStore, Replicator, is_addr
 from threading import Thread
-from note import Note
-import time
 import random
 import jsonpickle
 from uuid import uuid4
@@ -15,56 +14,70 @@ from uuid import uuid4
 from fingerprinting.fingerprint import Fingerprint
 
 
+MAX_REQUEST_BYTES = 16 * 1024 * 1024
+
 app = Flask(__name__)
+app.config['MAX_CONTENT_LENGTH'] = MAX_REQUEST_BYTES
 
 parser = ArgumentParser()
 parser.add_argument('-p', '--port', default=8000, type=int, required=True)
 parser.add_argument('-m', '--post', action='store_true')
-parser.add_argument('-b', '--boot-node', default=None, type=str)
+parser.add_argument('-b', '--boot-node', default=None, type=str,
+                    help='host:port of a node to register with (and keep retrying)')
 parser.add_argument('-i', '--node-id', default=str(uuid4()).split('-')[0], type=str)
-parser.add_argument('-n', '--node-ip', default='localhost', type=str)
+parser.add_argument('-n', '--node-ip', default='localhost', type=str,
+                    help='host other peers use to reach this node (LAN IP across machines)')
+parser.add_argument('--public-addr', default=None, type=str,
+                    help='host:port advertised as this node\'s address in /register, /peers '
+                         'and gossip (default: node-ip:port)')
 parser.add_argument('--http', action='store_true',
-                    help='serve plain HTTP (local debugging only); default is HTTPS')
+                    help='plain HTTP, both serving and node-to-node (local debugging only); '
+                         'default is HTTPS')
+parser.add_argument('--phone-ttl', default=120.0, type=float,
+                    help='seconds without /register before a phone peer is forgotten')
 args = parser.parse_args()
+if args.boot_node and not is_addr(args.boot_node):
+    parser.error('--boot-node must be host:port')
+
+SCHEME = 'http' if args.http else 'https'
+SELF_ADDR = args.public_addr or f"{args.node_ip}:{args.port}"
+if not is_addr(SELF_ADDR):
+    parser.error('--public-addr (or --node-ip) must give a valid host:port')
 
 # Bulletin-board genesis: no balances, just an empty genesis block.
-DAG = NoteDAG(3, 'uniform', f"{args.node_ip}:{args.port}", args.node_id, rng=random.Random(7))
-print('Input config', args)
+DAG = NoteDAG(3, 'uniform', rng=random.Random())
+PEERS = PeerStore(SELF_ADDR, args.node_id, phone_ttl=args.phone_ttl)
 
 
-def gossip_loop():
-    while True:
-        DAG.gossip_peerstore()
-        time.sleep(10)
-
-def request_mempool_loop():
-    while True:
-        DAG.request_mempool()
-        time.sleep(3)
-
-
-Thread(target=gossip_loop, daemon=True).start()
-Thread(target=request_mempool_loop, daemon=True).start()
+def json_body() -> dict:
+    """The request body if it is a JSON object, else {}."""
+    payload = request.get_json(silent=True)
+    return payload if isinstance(payload, dict) else {}
 
 
 @app.route('/', methods=['GET'])
 def index():
     return (
-        f"Node_Id: {DAG.node_id}\n"
-        f"Peerstore: {DAG.peerstore}\n"
-        f"MsgBlock: {DAG.notes}"
+        f"Node_Id: {args.node_id}\n"
+        f"Peerstore: {PEERS.addrs()}\n"
+        f"MsgBlock: {DAG.snapshot()}"
     ), 200
 
 
 # POST /addnote  body: {"to": "<64 hex>", "c": "<string>"}  -> {"hash": "<note hash>"}
 @app.route('/addnote', methods=['POST'])
 def addnote():
-    payload = request.get_json(silent=True) or {}
+    payload = json_body()
     to = payload.get('to')
     c = payload.get('c')
 
     if not to or not c:
         return "Fields can't be empty", 400
+    try:
+        # Same limits as /putnotes: otherwise other peers would refuse the note.
+        parse_note({"content": c, "pubkey": to, "parents": [], "nonce": 0, "timestamp": 0})
+    except ValueError as e:
+        return f"Invalid note: {e}", 400
     try:
         note = DAG.add_note(c, pubkey=to)
     except Exception as e:
@@ -76,44 +89,100 @@ def addnote():
 # GET /getnotesjson?to=<hex>   -> same shape, only notes whose pubkey == to
 @app.route('/getnotesjson', methods=['GET'])
 def getnotesjson():
-    to = request.args.get('to')
-    notes = {
-        h: n.to_dict()
-        for h, n in DAG.notes.items()
-        if to is None or n.pubkey == to
-    }
+    notes = DAG.snapshot(pubkey=request.args.get('to'))
     return Response(jsonpickle.encode({"notes": notes}, unpicklable=False),
                     mimetype='application/json'), 200
+
+
+# GET /inventory -> {"hashes": [<hex>, ...]}
+@app.route('/inventory', methods=['GET'])
+def inventory():
+    return jsonify({"hashes": DAG.inventory()}), 200
+
+
+# POST /getnotesbyhash  body: {"hashes": [...]} -> {"notes": {hash: note_dict}} (found only)
+@app.route('/getnotesbyhash', methods=['POST'])
+def getnotesbyhash():
+    hashes = json_body().get('hashes')
+    if not isinstance(hashes, list):
+        return jsonify({"error": "'hashes' must be a list"}), 400
+    return jsonify({"notes": DAG.notes_by_hash(h for h in hashes if isinstance(h, str))}), 200
+
+
+# POST /putnotes  body: {"notes": [note_dict, ...]} -> {"accepted": [hash], "rejected": n}
+# Notes arrive already mined; they are stored as sent. "accepted" includes known ones.
+@app.route('/putnotes', methods=['POST'])
+def putnotes():
+    notes = json_body().get('notes')
+    if not isinstance(notes, list):
+        return jsonify({"error": "'notes' must be a list"}), 400
+    accepted, rejected = [], 0
+    for d in notes:
+        try:
+            accepted.append(DAG.accept_note(parse_note(d)))
+        except ValueError:
+            rejected += 1
+    return jsonify({"accepted": accepted, "rejected": rejected}), 200
+
+
+# POST /register  body: {"addr": "host:port", "kind": "phone"|"node", "node_id": "..."}
+#   -> {"self": "host:port", "peers": [{addr, kind, node_id}, ...]}  (caller excluded)
+@app.route('/register', methods=['POST'])
+def register():
+    payload = json_body()
+    addr, kind, node_id = (payload.get(k) for k in ('addr', 'kind', 'node_id'))
+    if not is_addr(addr):
+        return jsonify({"error": "'addr' must be host:port"}), 400
+    if kind not in KINDS:
+        return jsonify({"error": "'kind' must be 'phone' or 'node'"}), 400
+    if not isinstance(node_id, str) or not 0 < len(node_id) <= MAX_NODE_ID:
+        return jsonify({"error": f"'node_id' must be a string of 1..{MAX_NODE_ID} chars"}), 400
+    PEERS.register(addr, kind, node_id)
+    return jsonify({"self": SELF_ADDR, "peers": PEERS.advertised(exclude=addr)}), 200
+
+
+# GET /peers -> same shape as /register's response
+@app.route('/peers', methods=['GET'])
+def peers():
+    return jsonify({"self": SELF_ADDR, "peers": PEERS.advertised()}), 200
 
 
 # localhost:8000/getnotes
 @app.route('/getnotes', methods=['GET'])
 def getnotes():
-    return str(jsonpickle.encode(DAG.notes)), 200
+    with DAG.lock:
+        return str(jsonpickle.encode(DAG.notes)), 200
 
 # localhost:8000/getchilds
 @app.route('/getchilds', methods=['GET'])
 def getchilds():
-    return str(jsonpickle.encode(DAG.child_count)), 200
+    with DAG.lock:
+        return str(jsonpickle.encode(DAG.child_count)), 200
 
-# localhost:8000/addpeer?peer=localhost:8001
+# localhost:8000/addpeer?peer=localhost:8001   (adds a node peer)
 @app.route('/addpeer', methods=['GET'])
 def addpeer():
     peer = request.args.get('peer')
     if not peer:
         return "Peer field can't be empty", 500
-    DAG.add_peer(peer)
+    if not is_addr(peer):
+        return "Peer must be host:port", 400
+    PEERS.learn_node(peer, configured=True)
     return f"Added peer: {peer}", 200
 
 # localhost:8000/getpeerstore
 @app.route('/getpeerstore', methods=['GET'])
 def getpeerstore():
-    return str(DAG.peerstore), 200
+    return str({SELF_ADDR, *PEERS.addrs()}), 200
 
 
 if __name__ == '__main__':
-    scheme = 'http' if args.http else 'https'
-    print(f"Serving on {scheme}://0.0.0.0:{args.port}")
+    sys.stdout.reconfigure(line_buffering=True)  # logs visible when redirected
+    print('Input config', args)
+    replicator = Replicator(DAG, PEERS, Fingerprint(), scheme=SCHEME,
+                            boot_node=args.boot_node)
+    Thread(target=replicator.run, daemon=True).start()
+    print(f"Serving on {SCHEME}://0.0.0.0:{args.port} as {SELF_ADDR}")
     app.run(
         host='0.0.0.0',
         port=args.port,
