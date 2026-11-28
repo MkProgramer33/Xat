@@ -10,8 +10,10 @@ address chain and Padmé padding. It is **byte-compatible** with:
 | `E2EE/protocol/main.py` | bootstrap: `K_addr`, A→B / B→A addresses |
 | `E2EE/fingerprinting/fingerprint.py` | Padmé `_pad` / `_unpad` |
 | `E2EE/middleware/middleware.py` | order of operations: pad → encrypt; commit the send address only after the POST succeeds |
+| `E2EE/dag/note.py`, `E2EE/dag/dag.py` | the PBB DAG: note canonical bytes + hash, proof of work, k=2 tip selection (see [DAG](#dag-bulletin-board-core-e2ee_dagh)) |
 
-`tests/interop_test.py` checks the compatibility in both directions against the Python code.
+`tests/interop_test.py` and `tests/dag_interop_test.py` check the compatibility in both
+directions against the Python code.
 
 > **Not audited.** This is a student/research implementation. Do not rely on it for
 > high-risk use without an independent review.
@@ -19,18 +21,23 @@ address chain and Padmé padding. It is **byte-compatible** with:
 ## Layout
 
 ```
-include/e2ee.h            public API (the only header other components use)
+include/e2ee.h            public API: ratchet sessions
+include/e2ee_dag.h        public API: DAG bulletin board (peer-side copy, mining, validation)
 src/primitives.c          CommonCrypto SHA-256 / HMAC / AES-256-CBC, HKDF (RFC 5869),
                           SecRandomCopyBytes, Monocypher X25519, wipe / constant-time compare
 src/ratchet.c             Double Ratchet (HE), skipped keys, next-address derivation
 src/padme.c               Padmé padding
 src/session.c             invites, addresses, encrypt / transactional decrypt, strerror
 src/serialize.c           versioned state serialization
+src/dag.c                 DAG core: notes, canonical hash, PoW, tips, sync/persistence JSON
+src/json.c, e2ee_json.h   strict minimal JSON parser + Python-compatible writer (internal)
 src/e2ee_internal.h       internal declarations (not part of the API)
 third_party/monocypher/   Monocypher 4.0.2, official release, unmodified (+ LICENCE.md)
-tests/test_e2ee.c         C unit tests
-tests/interop_test.py     Python <-> C interop (ctypes on build/libe2ee.dylib)
-tests/swift/              XCTest smoke test (`import E2EECore`)
+tests/test_e2ee.c         C unit tests (ratchet)
+tests/test_dag.c          C unit tests (DAG)
+tests/interop_test.py     Python <-> C ratchet interop (ctypes on build/libe2ee.dylib)
+tests/dag_interop_test.py Python <-> C DAG interop (imports E2EE/dag/*.py by path)
+tests/swift/              XCTest smoke tests (`import E2EECore`, ratchet + DAG)
 Makefile, Package.swift, build_xcframework.sh
 ```
 
@@ -44,10 +51,11 @@ and `crypto_wipe`.
 
 ```sh
 make                 # build/libe2ee.a + build/libe2ee.dylib  (-Wall -Wextra -Werror -std=c11 -O2)
-make test            # C unit tests
+make test            # C unit tests (test_e2ee + test_dag)
 make test-asan       # same tests under AddressSanitizer + UBSan
 make test-leaks      # leaks(1) check (LeakSanitizer is unsupported on macOS)
 make interop         # creates .venv (pip install cryptography) and runs tests/interop_test.py
+make dag-interop     # tests/dag_interop_test.py with E2EE/.venv (falls back to python3 + stubs)
 swift build && swift test               # SwiftPM C target "E2EECore" + XCTest smoke test
 xcodebuild -scheme E2EECore -destination 'generic/platform=iOS Simulator' build
 ./build_xcframework.sh                  # build/E2EE.xcframework (ios-arm64, ios sim arm64+x86_64, macOS arm64+x86_64)
@@ -64,7 +72,10 @@ Add `E2EE/libe2ee` to the Xcode project as a local package, link the `E2EECore`
 product, and `import E2EECore` in Swift. All functions return an `e2ee_result`
 code (`E2EE_OK == 0`). Release the buffers that `e2ee_encrypt`, `e2ee_decrypt` and
 `e2ee_session_serialize` return with `e2ee_buffer_free(buf, len)`. That call
-wipes the buffer before freeing it.
+wipes the buffer before freeing it. Release the DAG's JSON strings with
+`e2ee_string_free`. After pulling the change that added `e2ee_dag.h`, SwiftPM or Xcode
+may still be using a cached `E2EECore` module and report "cannot find 'e2ee_dag_…'".
+Run `swift package clean` or *Product › Clean Build Folder* to fix it.
 
 ## API semantics
 
@@ -184,6 +195,79 @@ checksum mismatch give `E2EE_ERR_FORMAT`.
 6. **Unrelated to HE mode:** basic (non-HE) mode decryption was broken in Python (a signature
    mismatch in `_decrypt_basic`, also fixed by `dab1093`). It is not used and is not ported. `DoubleRatchet.retrieve_address` derives from `CKs`
    rather than a message key and is never called. It is not ported.
+
+## DAG bulletin-board core (`e2ee_dag.h`)
+
+Each iPhone is a peer: it keeps its own copy of the bulletin-board DAG, mines its own
+notes, validates notes from other peers and gossips them. The Python node is the
+bootstrap peer. The same note has the same hash on every peer.
+
+**Note identity** (identical to `Note.canonical_bytes` / `compute_hash`):
+
+```
+sha256_hex( json.dumps({"content","parents"(sorted),"nonce","timestamp","pubkey"},
+                       sort_keys=True, separators=(",",":"), ensure_ascii=False).encode("utf-8") )
+```
+
+That is `{"content":…,"nonce":N,"parents":[…sorted…],"pubkey":null|"hex","timestamp":T}`.
+Strings are escaped exactly like CPython's `json.dumps(ensure_ascii=False)`:
+`\"`, `\\`, `\n`, `\r`, `\t`, `\b`, `\f`, other bytes < 0x20 as `\u00xx` (lowercase
+hex), and everything else as raw UTF-8 (including DEL, `/` and U+2028). A note is valid
+when its hex hash starts with `difficulty` zeros (`NoteDAG._meets_target`). Mining
+searches the nonce from 0, like `NoteDAG.mine`. The canonical prefix is hashed once and
+only `nonce || suffix` is rehashed per try.
+
+| Function | Behaviour |
+|---|---|
+| `e2ee_dag_create(difficulty, &d)` | difficulty 0..64 (the node uses 3) |
+| `e2ee_dag_add_local(d, content, pubkey, ts, &json, hash)` | k=2 distinct tips, picked uniformly at random (`SecRandomCopyBytes` + rejection sampling); fewer if there are fewer tips; `[]` on an empty DAG. Then mine and insert |
+| `e2ee_dag_insert_json(d, note, hash)` | validate and insert one remote note; idempotent |
+| `e2ee_dag_insert_many_json(d, json, &rejected)` | `{"notes":{hash:note}}` (`/getnotesjson`) or `{"notes":[…]}`; returns the number of new notes |
+| `e2ee_dag_has / count / tip_count` | tip = present note that no note references (`child_count == 0`) |
+| `e2ee_dag_inventory_json` | `{"hashes":[…]}`, insertion order (for gossip "what do you have") |
+| `e2ee_dag_notes_json(d, to)` | `{"notes":{hash:note}}`, like `/getnotesjson[?to=]` |
+| `e2ee_dag_get_notes_json(d, {"hashes":[…]})` | the requested notes that exist, sorted by hash, deduplicated |
+| `e2ee_dag_missing_parents_json` | parents referenced but absent, sorted (what to fetch next) |
+| `e2ee_dag_serialize / deserialize` | `{"version":1,"difficulty":D,"notes":[…]}`. Deserialize re-validates every note and also accepts Python's `NoteDAG.to_json()` |
+
+All returned strings are compact, deterministic UTF-8 JSON. Release them with
+`e2ee_string_free`. Errors are `e2ee_result` codes: `E2EE_ERR_FORMAT` for malformed
+JSON or a bad field, `E2EE_ERR_AUTH` when the proof of work fails or a note is filed
+under the wrong hash, and `E2EE_ERR_ARG` for bad local input.
+
+**Validation of remote notes.** Python does not validate notes at all; the C core is
+stricter. `content` is a string of at most 64 KiB of UTF-8. `parents` holds at most 8
+distinct 64-char lowercase hex strings. `nonce` and `timestamp` are JSON integers in
+int64 range. `pubkey` is `null` or 64 lowercase hex. Unknown fields are ignored, and a
+known field that appears twice is rejected. As in `Note.from_dict`, a missing `parents`
+defaults to `[]`, a missing `nonce` to 0 and a missing `pubkey` to `null`. Unknown
+parents are accepted and stored as placeholders, so a parent that arrives later does
+not become a tip.
+
+**Thread safety:** none. The caller must serialize all calls on one `e2ee_dag`
+(a Swift actor or a lock). The hash table is indexed with SipHash-2-4 under a random
+per-DAG key, so peers cannot force probe collisions with chosen parent hashes.
+
+### Python quirks found while porting the DAG
+
+* Lone surrogates (`"\ud800"`) are accepted by `json.loads`, but `compute_hash` then
+  raises `UnicodeEncodeError`, so such a note can never be hashed in Python. C rejects
+  any lone surrogate, in any string of the document.
+* `Note.from_dict` coerces types: `int(1.0)`, `int("5")` and `int(True)` all work, and a
+  non-string `content` is hashed as whatever JSON type it is. C accepts only integer
+  literals and string content. Python ints are unbounded; C limits them to int64.
+* `/addnote` does not check `to`, so the Python node can mint a note whose `pubkey` is
+  not a 64-hex address (or not even a string). The C core rejects such notes. Clients
+  send `send_address.hex()`, which is lowercase.
+* Duplicate parents are possible in Python (`child_count` is then incremented twice).
+  C rejects them; `select_parents` never produces them.
+* `json.loads` keeps the last value of a duplicated key. C rejects duplicated note
+  fields rather than guessing.
+* `/getnotesjson` goes through `jsonpickle.encode`, which uses `ensure_ascii=True`
+  (`\uXXXX` and surrogate pairs on the wire). C decodes it to the same code points, so
+  the hash is unchanged.
+* `NoteDAG.child_count` counts absent parents too. C keeps the same placeholders
+  (reported by `e2ee_dag_missing_parents_json`), so `tip_count` matches Python.
 
 ## Security notes
 

@@ -13,7 +13,7 @@ IOS_MIN=17.0
 MACOS_MIN=13.0
 
 SRCS=(src/primitives.c src/padme.c src/ratchet.c src/session.c src/serialize.c
-      third_party/monocypher/monocypher.c)
+      src/json.c src/dag.c third_party/monocypher/monocypher.c)
 CFLAGS=(-Wall -Wextra -Werror -std=c11 -O2 -fvisibility=hidden
         -Iinclude -Isrc -Ithird_party/monocypher)
 
@@ -48,10 +48,11 @@ mkdir -p "$OUT/sim" "$OUT/mac"
 lipo -create "$OUT/sim-arm64/libe2ee.a" "$OUT/sim-x86_64/libe2ee.a" -output "$OUT/sim/libe2ee.a"
 lipo -create "$OUT/mac-arm64/libe2ee.a" "$OUT/mac-x86_64/libe2ee.a" -output "$OUT/mac/libe2ee.a"
 
-cp include/e2ee.h "$OUT/headers/"
+cp include/e2ee.h include/e2ee_dag.h "$OUT/headers/"
 cat > "$OUT/headers/module.modulemap" <<'EOF'
 module E2EECore {
     header "e2ee.h"
+    header "e2ee_dag.h"
     link framework "Security"
     export *
 }

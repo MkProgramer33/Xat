@@ -106,4 +106,9 @@ struct e2ee_session {
 e2ee_session *e2ee_session_alloc(void);
 int  e2ee_initial_addresses(const uint8_t sk[32], uint8_t a2b[32], uint8_t b2a[32]);
 
+/* ---------------- dag.c (test hook) ---------------- */
+/* Decodes a note JSON object (structural checks only, NO proof-of-work check) and returns
+   its canonical bytes (Note.canonical_bytes, malloc'd + NUL-terminated) and sha256 hex. */
+int  e2ee_dag_canonical(const char *note_json, char **canon_out, char hash_hex[65]);
+
 #endif
