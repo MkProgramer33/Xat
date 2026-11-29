@@ -28,17 +28,13 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		FFFD2FB430B339A5007A909D /* xat.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = xat.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E2EE00000000000000000101 /* xatTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = xatTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		E2EE00000000000000000201 /* xatUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = xatUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		E2EE00000000000000000301 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
+		FFFD2FB430B339A5007A909D /* xat.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = xat.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		FFFD2FB630B339A5007A909D /* xat */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = xat;
-			sourceTree = "<group>";
-		};
 		E2EE00000000000000000102 /* xatTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = xatTests;
@@ -49,17 +45,14 @@
 			path = xatUITests;
 			sourceTree = "<group>";
 		};
+		FFFD2FB630B339A5007A909D /* xat */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = xat;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		FFFD2FB130B339A5007A909D /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				E2EE00000000000000000003 /* E2EECore in Frameworks */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 		E2EE00000000000000000103 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -74,13 +67,30 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		FFFD2FB130B339A5007A909D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E2EE00000000000000000003 /* E2EECore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		E2EE00000000000000000300 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				E2EE00000000000000000301 /* Release.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
 		FFFD2FAB30B339A5007A909D = {
 			isa = PBXGroup;
 			children = (
 				FFFD2FB630B339A5007A909D /* xat */,
+				E2EE00000000000000000300 /* Config */,
 				E2EE00000000000000000102 /* xatTests */,
 				E2EE00000000000000000202 /* xatUITests */,
 				FFFD2FB530B339A5007A909D /* Products */,
@@ -100,29 +110,6 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		FFFD2FB330B339A5007A909D /* xat */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = FFFD2FC430B339A7007A909D /* Build configuration list for PBXNativeTarget "xat" */;
-			buildPhases = (
-				FFFD2FB030B339A5007A909D /* Sources */,
-				FFFD2FB130B339A5007A909D /* Frameworks */,
-				FFFD2FB230B339A5007A909D /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-			);
-			fileSystemSynchronizedGroups = (
-				FFFD2FB630B339A5007A909D /* xat */,
-			);
-			name = xat;
-			packageProductDependencies = (
-				E2EE00000000000000000002 /* E2EECore */,
-			);
-			productName = xat;
-			productReference = FFFD2FB430B339A5007A909D /* xat.app */;
-			productType = "com.apple.product-type.application";
-		};
 		E2EE00000000000000000100 /* xatTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = E2EE00000000000000000107 /* Build configuration list for PBXNativeTarget "xatTests" */;
@@ -167,6 +154,29 @@
 			productReference = E2EE00000000000000000201 /* xatUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		FFFD2FB330B339A5007A909D /* xat */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FFFD2FC430B339A7007A909D /* Build configuration list for PBXNativeTarget "xat" */;
+			buildPhases = (
+				FFFD2FB030B339A5007A909D /* Sources */,
+				FFFD2FB130B339A5007A909D /* Frameworks */,
+				FFFD2FB230B339A5007A909D /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				FFFD2FB630B339A5007A909D /* xat */,
+			);
+			name = xat;
+			packageProductDependencies = (
+				E2EE00000000000000000002 /* E2EECore */,
+			);
+			productName = xat;
+			productReference = FFFD2FB430B339A5007A909D /* xat.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -177,9 +187,6 @@
 				LastSwiftUpdateCheck = 2630;
 				LastUpgradeCheck = 2630;
 				TargetAttributes = {
-					FFFD2FB330B339A5007A909D = {
-						CreatedOnToolsVersion = 26.3;
-					};
 					E2EE00000000000000000100 = {
 						CreatedOnToolsVersion = 26.3;
 						TestTargetID = FFFD2FB330B339A5007A909D;
@@ -187,6 +194,9 @@
 					E2EE00000000000000000200 = {
 						CreatedOnToolsVersion = 26.3;
 						TestTargetID = FFFD2FB330B339A5007A909D;
+					};
+					FFFD2FB330B339A5007A909D = {
+						CreatedOnToolsVersion = 26.3;
 					};
 				};
 			};
@@ -225,13 +235,6 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		FFFD2FB030B339A5007A909D /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 		E2EE00000000000000000104 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -240,6 +243,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		E2EE00000000000000000204 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FFFD2FB030B339A5007A909D /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -262,6 +272,80 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		E2EE00000000000000000108 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 7T2582687V;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = kalokagathia.xatTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/xat.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/xat";
+			};
+			name = Debug;
+		};
+		E2EE00000000000000000109 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 7T2582687V;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = kalokagathia.xatTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/xat.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/xat";
+			};
+			name = Release;
+		};
+		E2EE00000000000000000208 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 7T2582687V;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = kalokagathia.xatUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = xat;
+			};
+			name = Debug;
+		};
+		E2EE00000000000000000209 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 7T2582687V;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = kalokagathia.xatUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = xat;
+			};
+			name = Release;
+		};
 		FFFD2FC230B339A7007A909D /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -416,6 +500,7 @@
 		};
 		FFFD2FC630B339A7007A909D /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = E2EE00000000000000000301 /* Release.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -447,101 +532,9 @@
 			};
 			name = Release;
 		};
-		E2EE00000000000000000108 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/xat.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/xat";
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 7T2582687V;
-				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = kalokagathia.xatTests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Debug;
-		};
-		E2EE00000000000000000109 /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/xat.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/xat";
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 7T2582687V;
-				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = kalokagathia.xatTests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Release;
-		};
-		E2EE00000000000000000208 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				TEST_TARGET_NAME = xat;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 7T2582687V;
-				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = kalokagathia.xatUITests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Debug;
-		};
-		E2EE00000000000000000209 /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				TEST_TARGET_NAME = xat;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 7T2582687V;
-				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = kalokagathia.xatUITests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Release;
-		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		FFFD2FAF30B339A5007A909D /* Build configuration list for PBXProject "xat" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				FFFD2FC230B339A7007A909D /* Debug */,
-				FFFD2FC330B339A7007A909D /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
-		FFFD2FC430B339A7007A909D /* Build configuration list for PBXNativeTarget "xat" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				FFFD2FC530B339A7007A909D /* Debug */,
-				FFFD2FC630B339A7007A909D /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
 		E2EE00000000000000000107 /* Build configuration list for PBXNativeTarget "xatTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -556,6 +549,24 @@
 			buildConfigurations = (
 				E2EE00000000000000000208 /* Debug */,
 				E2EE00000000000000000209 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FFFD2FAF30B339A5007A909D /* Build configuration list for PBXProject "xat" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FFFD2FC230B339A7007A909D /* Debug */,
+				FFFD2FC330B339A7007A909D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FFFD2FC430B339A7007A909D /* Build configuration list for PBXNativeTarget "xat" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FFFD2FC530B339A7007A909D /* Debug */,
+				FFFD2FC630B339A7007A909D /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
