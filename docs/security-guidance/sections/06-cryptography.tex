@@ -1,0 +1,133 @@
+\chapter{Cryptography and key management}
+\label{ch:crypto}
+
+\section{Algorithms}
+
+\begin{longtable}{@{}L{0.16}L{0.23}L{0.18}L{0.13}L{0.16}@{}}
+\toprule
+\textbf{Algorithm} & \textbf{Purpose} & \textbf{Key / size / mode} & \textbf{Standard} &
+\textbf{Implementation} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Algorithm} & \textbf{Purpose} & \textbf{Key / size / mode} & \textbf{Standard} &
+\textbf{Implementation} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+X25519 & Ratchet Diffie--Hellman & 32-byte keys; all-zero output rejected & RFC 7748 &
+Monocypher 4.0.2 \\
+SHA-256 & Note identity and proof of work; state checksum; pins & 256-bit & FIPS 180-4
+& CommonCrypto; CryptoKit (pins); Python \texttt{hashlib} (node) \\
+HMAC-SHA256 & Chain KDF; header and message tags & 32-byte keys, 32-byte tag, not
+truncated & RFC 2104, FIPS 198-1 & CommonCrypto \texttt{CCHmac} \\
+HKDF-SHA256 & Root, message, header and address derivation & 32--96 bytes out & RFC
+5869 & Own code over \texttt{CCHmac} (tested with RFC vectors) \\
+AES-256-CBC, PKCS\#7 & Message and header encryption (encrypt-then-MAC) & 256-bit;
+message IV derived from MK; header IV random & FIPS 197, SP 800-38A & CommonCrypto
+\texttt{CCCrypt} \\
+ECDH P-256 & Storage envelope key agreement & Ephemeral--static & SP 800-56A, SP
+800-186 & CryptoKit, Secure Enclave \\
+HKDF-SHA256 & Storage key derivation & Fixed salt, both public keys as info & RFC 5869
+& CryptoKit \\
+AES-256-GCM & Storage encryption & 96-bit random nonce, 128-bit tag, header and kind as
+associated data & SP 800-38D & CryptoKit \\
+SPKI pin & Node authentication & base64 of SHA-256 & Format of RFC 7469 & \code{NodePinning}; \code{identity.py} \\
+ECDSA P-256, SHA-256 & Node self-signed certificate and TLS authentication & P-256 &
+FIPS 186-5 & Python \texttt{cryptography} (generation); TLS stacks \\
+TLS & Phone--node and node--node transport & Versions and suites are platform defaults;
+not configured by the project & RFC 8446 / 5246 & Apple URL loading system; Python
+\texttt{ssl}; \texttt{curl\_cffi} \\
+Random generation & All app and library secrets & --- & Platform generator &
+\texttt{SecRandom\-CopyBytes} (C); CryptoKit (storage); Foundation \texttt{UUID} (node
+ID); \texttt{cryptography} (node key) \\
+SipHash-2-4 & Hash-table index in the C board (not a security boundary for messages) &
+128-bit random key & Aumasson and Bernstein & Own code \\
+Padm\'e & Length hiding & Minimum 64 bytes & PURBs paper & \code{padme.c};
+\code{fingerprint.py} \\
+base64url & Invite text & Unpadded & RFC 4648 & Foundation \\
+ECDSA P-256 (App Attest) & \emph{Design only} & Enclave key & Apple App Attest & Not
+called \\
+\end{longtable}
+
+The Python node uses no secret-key cryptography on notes: it never holds a message key.
+The Python reference ratchet (outside the target) uses the \texttt{cryptography}
+package with the same algorithms.
+
+\textbf{Algorithm notes.} AES-CBC with HMAC-SHA256 follows the recommendation of the
+Double Ratchet specification (section~7.2); the MAC is checked before decryption. The
+message IV may be derived because each MK encrypts exactly one message. The header key
+is reused, hence the random IV. The HKDF and padding implementations are the project's
+own and are covered by test vectors and cross-implementation tests, not by formal
+validation. No algorithm implementation here is FIPS-validated as used
+(\textsc{Unverified} for the Apple modules in this configuration).
+
+\section{Key life cycle}
+
+\begin{longtable}{@{}L{0.15}L{0.22}L{0.17}L{0.17}L{0.15}@{}}
+\toprule
+\textbf{Key} & \textbf{Generation and randomness} & \textbf{Storage} &
+\textbf{Use and rotation} & \textbf{Destruction} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Key} & \textbf{Generation and randomness} & \textbf{Storage} &
+\textbf{Use and rotation} & \textbf{Destruction} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+SK (invite secret) & Inviter; \texttt{SecRandom\-CopyBytes} (32 B) & Invite; inviter's
+root key until the first ratchet step; invite kept sealed until the contact joins &
+Initial root key and address seed; never rotated & Temporary C buffers wiped; stored
+invite dropped on first received message; external copies uncontrolled \\
+HKa, NHKb (initial header keys) & Same call (64 B) & Invite; session state & First
+header chains; replaced at ratchet steps & Overwritten in state; external copies remain
+\\
+Inviter's initial X25519 pair & \texttt{SecRandom\-CopyBytes}; public from Monocypher &
+Session state; public key in invite & Until the first received message & Private key
+overwritten at the first DH ratchet; temporary copy wiped \\
+Ratchet X25519 pairs & Joiner at accept; both at each DH ratchet step & Session state
+(sealed on disk) & One per sending turn & Overwritten; wiped on session free \\
+Root key RK & KDF\_RK & Session state & Advances at each DH step & Overwritten; wiped
+\\
+Chain keys CKs, CKr & KDF\_RK, then KDF\_CK & Session state & One step per message &
+Overwritten; wiped \\
+Header keys HK, NHK & KDF\_RK & Session state; old HKr with skipped keys & One chain
+each & Overwritten; wiped \\
+Message key MK & KDF\_CK & Stack only, or skipped list & Exactly one message & Wiped
+after use \\
+Skipped MKs & Gap handling & Session state & Until used; cap 1\,000 per gap, 2\,000
+total & Wiped on use or eviction \\
+AES, HMAC keys and IV & HKDF from MK or HK & Stack & One operation & Wiped \\
+K\_addr and addresses & HKDF from SK, then from MK & K\_addr transient; addresses in
+state & Address per message & K\_addr wiped; addresses are public after use \\
+Storage P-256 key & Secure Enclave on first write & Enclave; blob in Keychain
+(this device only) & All file envelopes; \textbf{no rotation} & Not destroyed by the
+app; cached handle dropped by \texttt{restrict} and at process exit \\
+Ephemeral P-256 key & CryptoKit per write & Public half in file header & One write &
+Released by CryptoKit (\textsc{Unverified} wiping) \\
+Envelope AES key & ECDH + HKDF & Memory & One write or read & Released by CryptoKit \\
+Node TLS key & \texttt{cryptography}, first start & \texttt{key.pem}, mode 0600,
+unencrypted & TLS server authentication; changing it breaks pins & Manual deletion; no
+revocation \\
+App Attest key (design) & Would be generated in the enclave by DeviceCheck & Enclave;
+identifier in Keychain & Per-request assertions & Not defined; \emph{never created} \\
+\end{longtable}
+
+\section{Zeroisation}
+
+The C library wipes with \texttt{crypto\_wipe}: whole sessions on free, the state copy
+on rollback, the old state before a commit, temporary key material, output buffers in
+\code{e2ee_buffer_free}, and the skipped-key array when it grows (allocate, copy, wipe,
+instead of \texttt{realloc}). The Swift factory clears its temporary invite array with
+\code{memset_s}. Gaps (\wref{16}): the stack copy of the state is not wiped after a
+successful decryption; Swift copies of invites, serialised sessions, plaintexts and
+decoded conversations are left to the allocator; the file written by an earlier version
+is only zeroed best effort.
+
+\section{Key management that does not exist}
+
+No identity keys, key verification, backup or recovery, multi-device synchronisation,
+scheduled rotation of the storage or node keys, remote revocation, or escrow.

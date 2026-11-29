@@ -1,0 +1,126 @@
+\chapter{Test evidence summary}
+\label{app:evidence}
+
+\section{Executed again for this document}
+
+All on 29 November 2026, on a clean export of commit \texttt{79137f0} outside the
+repository, on an Intel Mac (macOS 15.7.4, Xcode 26.3).
+
+\begin{longtable}{@{}L{0.43}L{0.48}@{}}
+\toprule
+\textbf{Suite or check} & \textbf{Result} \\
+\midrule
+\endhead
+App unit tests, iOS 26.3 Simulator (iPhone 16e), scheme \texttt{xat}, target
+\texttt{xatTests} & \textbf{107 tests, 0 failures}, none skipped \\
+Unsigned Release build, generic iOS device (arm64) & Succeeded; minimum OS 18.0; four
+actor-isolation warnings in \code{IntegrityChecks.swift} \\
+\texttt{make test} (C library) & 8\,770 ratchet checks and 2\,385 DAG checks, 0
+failures \\
+\texttt{make test-asan} (AddressSanitizer, UBSan) & The same checks, 0 failures, no
+sanitizer report \\
+\texttt{make interop} & 833 Python-to-C and 815 C-to-Python messages, 4\,998 checks,
+passed \\
+\texttt{make dag-interop} & Passed: identical hashes in both directions (28 Python-mined
+and 20 C-mined notes), tampered note rejected \\
+\code{protocol/test_transactional.py} & 5 tests, passed \\
+\code{dag/tests/replication_test.py} (ports 18300 and up) & 55 checks, passed \\
+\code{dag/tests/identity_test.py} (ports 18400 and up) & 33 checks, passed \\
+Release binary measurement & Section~\ref{sec:m-hardening} \\
+Monocypher provenance & Vendored files identical to the official 4.0.2 archive \\
+Local protocol checks (below) & Behaviour confirmed \\
+\bottomrule
+\end{longtable}
+
+\subsection*{App unit tests by area}
+
+\begin{longtable}{@{}L{0.58}L{0.12}L{0.20}@{}}
+\toprule
+\textbf{Test classes} & \textbf{Tests} & \textbf{Area} \\
+\midrule
+\endhead
+\texttt{SecureStoreTests} & 23 & Storage envelope, strict mode \\
+\texttt{NodePinningTests}, \texttt{NodePinStoreTests},
+\texttt{PeerManagerPinningTests}, \texttt{NodeClientTLSTests} & 19 & Pinning \\
+\texttt{IntegrityChecksTests}, \texttt{SecurityPolicyTests} & 17 & Integrity \\
+\texttt{LANCodecTests}, \texttt{LANExchangeTests} & 11 & Local network \\
+\texttt{DagStoreTests} & 9 & Board \\
+\texttt{CSecureSessionTests}, \texttt{WireFormatTests} & 10 & Ratchet wrapper, wire
+format \\
+\texttt{NodeSyncTests}, \texttt{NodeDirectoryTests}, \texttt{PeerManagerTests} & 14 &
+Synchronisation and peers \\
+\texttt{ChatStoreTests} & 4 & Pairing, delivery, relaunch, migration \\
+\midrule
+Total & 107 & \\
+\bottomrule
+\end{longtable}
+
+\subsection*{Local protocol checks}
+
+A small program, linked against the baseline library sources and not part of the
+repository, performed the following.
+
+\begin{longtable}{@{}L{0.63}L{0.28}@{}}
+\toprule
+\textbf{Step} & \textbf{Observed} \\
+\midrule
+\endhead
+\multicolumn{2}{@{}p{0.92\linewidth}}{\emph{Relocation (\wref{01})}: the joiner sends messages 1, 2, 3;
+message 2 is given to the inviter first.} \\
+Inviter decrypts message 2 at the address of message 1 & Success \\
+Inviter's new receive address equals that of message 1, 2 or 3 & None of them \\
+\midrule
+\multicolumn{2}{@{}p{0.92\linewidth}}{\emph{Repeated acceptance (\wref{03})}: two sessions accept one
+invite.} \\
+Second accept & Success \\
+Both first notes use the same address & Yes \\
+Inviter decrypts the second party's note first, then the first party's & Success, then
+authentication error \\
+Inviter's reply decrypts for the first party / the second party & No / yes \\
+\midrule
+\multicolumn{2}{@{}p{0.92\linewidth}}{\emph{Leaked invite (\wref{02})}} \\
+HKa authenticates the header of the joiner's second message; NHKb that of the inviter's
+first reply & Yes; yes \\
+\bottomrule
+\end{longtable}
+
+\section{Taken from development reports (not executed again)}
+
+\begin{longtable}{@{}L{0.43}L{0.48}@{}}
+\toprule
+\textbf{Run} & \textbf{Reported result} \\
+\midrule
+\endhead
+\code{xat/scripts/e2e_p2p.sh}: three nodes, two simulators, real interface & Steps a--e
+and epilogue passed: pairing; seed killed; all nodes killed (LAN only); one node
+restarted and refilled by the phones; relaunch offline. Nodes held only ciphertext at
+distinct addresses. Run again with storage encryption on a pre-commit snapshot: passed.
+\\
+Pinning run: two nodes, two simulators (temporary UI driver) & 5 of 5 UI tests; wrong
+typed pin refused; key change refused and shown \\
+Integrity on the Simulator & Debugger detected in Debug and Release; anti-attach
+effective in Release \\
+Hardening before/after & Section~\ref{sec:m-hardening} \\
+Release simulator launch & Application started \\
+\bottomrule
+\end{longtable}
+
+The first two reports note unreliable user-interface runs under very high machine load,
+and one Release launch anomaly during the integrity work whose cause was not
+established; later runs of the same scenario succeeded.
+
+\section{Not tested}
+
+\begin{itemize}
+\item Any physical iPhone, signed build, App Store or TestFlight distribution, or
+  jailbroken device.
+\item iOS 18 at run time (only iOS 26.3 was exercised).
+\item Camera QR scanning; the local-network permission prompt on a device.
+\item Nodes on public internet hosts and App Transport Security behaviour there; an
+  interception proxy against the app.
+\item The user-presence gate; what backs the Simulator's Secure Enclave.
+\item Upgrade of an installed earlier version (migration is unit-tested only).
+\item Load, scale, fuzzing and the \wref{07} limits; App Attest in any form.
+\item The relocation and repeated-acceptance scenarios through the running app and a
+  node (they were run against the library).
+\end{itemize}

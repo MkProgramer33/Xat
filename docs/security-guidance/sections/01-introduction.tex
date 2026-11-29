@@ -1,0 +1,107 @@
+\chapter{Introduction}
+\label{ch:intro}
+
+\section{Document scope}
+
+This guidance covers the security design and implementation of a prototype
+end-to-end encrypted (E2EE) chat: an iOS client, a C library that holds the
+cryptography and the bulletin-board data structure, and a Python node that stores and
+replicates ciphertext. It explains the architecture and its four security schemes
+(enrollment, sharing, communication and encryption), inventories the sensitive data,
+describes each security measure with its evidence and residual risk, records the
+cryptographic algorithms and key life cycles, states the assumptions and threat model,
+lists dependencies, and collects future work.
+
+It is a description of one fixed version, not a roadmap, and not an assurance that the
+product is fit for protecting high-risk communications.
+
+\begin{longtable}{@{}L{0.25}L{0.68}@{}}
+\toprule
+\textbf{Item} & \textbf{Value} \\
+\midrule
+\endhead
+Document & Security Guidance, version 1.0 \\
+Date & 29 November 2026 \\
+Source baseline & git commit \texttt{79137f0} (``Secure Enclave envelope encryption of
+all local storage, plaintext migration, strict-mode wiring''). At the time of writing
+the only other change in the working tree was a local Xcode edit to the shared
+\texttt{xat} scheme file, which is not part of the evaluated code. \\
+Evaluation platform & macOS 15.7.4, Xcode 26.3 (build 17C529), Swift 6.2.4 compiler,
+iOS 26.3 Simulator. No physical iPhone was used. \\
+\bottomrule
+\end{longtable}
+
+\section{Target of evaluation}
+\label{sec:toe}
+
+\begin{longtable}{@{}L{0.17}L{0.31}L{0.41}@{}}
+\toprule
+\textbf{Component} & \textbf{Location in the repository} & \textbf{Identification} \\
+\midrule
+\endhead
+iOS application \texttt{xat} & \code{xat/xat/}, \code{xat/Info.plist},
+\code{xat/Config/} & Bundle identifier \code{kalokagathia.xat}, version 1.0 (build 1),
+Team ID \code{7T2582687V}, deployment target iOS 18.0, Swift language mode 5.0 with
+default main-actor isolation. \\
+Library \texttt{libe2ee} & \code{E2EE/libe2ee/} & C11. Linked into the app as the local
+Swift package product \code{E2EECore}. Public headers \code{e2ee.h} and
+\code{e2ee_dag.h}. Vendors Monocypher 4.0.2. \\
+DAG node & \code{E2EE/dag/}, \code{E2EE/fingerprinting/}, \code{E2EE/run_node.sh},
+\code{E2EE/requirements.txt} & Python 3 / Flask program that serves, validates and
+replicates bulletin-board notes over HTTPS with a persistent self-signed identity. \\
+\bottomrule
+\end{longtable}
+
+\textbf{Outside the target of evaluation:} the Python reference ratchet and middleware
+(\code{E2EE/protocol/}, \code{E2EE/middleware/}), used here only as the
+interoperability reference for the C library; the early text-interface mock-up in
+\code{E2EE/client/}; the demonstration script \code{E2EE/dag/demo.py}; and the thesis
+notes folders. The Apple operating system, frameworks and hardware are part of the
+environment (Chapter~\ref{ch:threats}).
+
+\section{Intended audience}
+
+The thesis tutor and evaluation panel, and any reviewer who needs to judge the
+security claims of the work. The reader is assumed to know basic cryptography
+(symmetric encryption, MACs, Diffie--Hellman, hash functions) and the general shape of
+a mobile application.
+
+\section{Conventions}
+
+\subsection*{Evidence basis}
+
+Claims are drawn from reading the source at the baseline unless stated otherwise.
+When it matters, one of these labels is used:
+
+\begin{description}[leftmargin=2.6cm,style=sameline]
+\item[\textsc{Code}] Established by reading the source.
+\item[\textsc{Test}] Executed again on the baseline while preparing this document
+  (Appendix~\ref{app:evidence}).
+\item[\textsc{Report}] Taken from a development report of an earlier work session and
+  \emph{not} executed again.
+\item[\textsc{Unverified}] Expected platform behaviour or a design intention that was
+  not confirmed.
+\end{description}
+
+\subsection*{Terms and notation}
+
+\begin{itemize}
+\item The \emph{inviter} creates an invite and plays ``Bob'' in the Double Ratchet
+  specification. The \emph{joiner} accepts it and plays ``Alice''.
+\item A \emph{node} is a public Python server. A \emph{peer} is any holder of the
+  bulletin board: a node or a phone.
+\item A \emph{note} is one entry of the bulletin board. An \emph{address} is the 32-byte
+  value under which a note is filed (the field is called \code{pubkey} for historical
+  reasons; it is not a public key).
+\item $a \,\Vert\, b$ is concatenation. Integers in binary formats are big-endian.
+\item $\mathrm{HKDF}(ikm, salt, info, L)$ is RFC~5869 HKDF with SHA-256 producing $L$
+  bytes. $\mathrm{HMAC}(k, m)$ is HMAC-SHA256. $0^{32}$ is 32 zero bytes.
+\item Weaknesses carry identifiers \textbf{W-nn}, defined in Section~\ref{sec:register}.
+  Severity is the author's qualitative judgement, not a scored standard.
+\end{itemize}
+
+\subsection*{Honest-framing rule}
+
+Checks that run on a device are \emph{deterrents that raise the cost of an attack, not
+guarantees}. An attacker who controls the device can patch a check or hook the system
+function under it. No statement in this document should be read otherwise.

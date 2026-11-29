@@ -1,0 +1,202 @@
+\section{Encryption: Double Ratchet with header encryption}
+\label{sec:encryption}
+
+The scheme is the Double Ratchet of the Signal specification (Revision~4) in its
+header-encryption variant (specification chapter~4), with the algorithms of its
+section~7.2, a custom bootstrap and a custom address chain. It is implemented in
+\code{E2EE/libe2ee/src/} and is byte-compatible with the Python reference
+(\textsc{Test}). \textbf{X3DH (or PQXDH) is not used}: the shared secrets travel in the
+invite instead of being agreed with identity keys and prekeys. The post-quantum
+ratchets described in Revision~4 are not implemented.
+
+\subsection{State per conversation}
+
+\begin{longtable}{@{}L{0.24}L{0.67}@{}}
+\toprule
+\textbf{Variable} & \textbf{Meaning} \\
+\midrule
+\endhead
+DHs, DHr & Own X25519 ratchet pair; peer's ratchet public key. \\
+RK & Root key. \\
+CKs, CKr & Sending and receiving chain keys. \\
+HKs, HKr, NHKs, NHKr & Current and next header keys, sending and receiving. \\
+Ns, Nr, PN & Message counters (32-bit) and length of the previous sending chain. \\
+skipped & Message keys for gaps, indexed by (header key, n). \\
+send\_addr, recv\_addr & Current board addresses. \\
+\bottomrule
+\end{longtable}
+
+Initialisation: the joiner sets $DHr = bob\_pub$, derives
+$(RK, CKs, NHKs)$ from $(SK, \mathrm{DH}(DHs, DHr))$, $HKs = HKa$, $NHKr = NHKb$. The
+inviter keeps its invite pair as $DHs$, sets $RK = SK$, $NHKs = NHKb$, $NHKr = HKa$.
+
+\subsection{Key derivation chains}
+
+\begin{lstlisting}
+KDF_RK(rk, dh)   = HKDF(ikm = dh, salt = rk, info = "DoubleRatchetHE_RootKDF", L = 96)
+                   -> root key (32) | chain key (32) | next header key (32)
+KDF_CK(ck)       : MK = HMAC(ck, 0x01),  next ck = HMAC(ck, 0x02)
+message keys(MK) = HKDF(ikm = MK, salt = 0^32, info = "DoubleRatchet_MsgKeys", L = 80)
+                   -> AES key (32) | HMAC key (32) | IV (16)
+header keys(HK)  = HKDF(ikm = HK, salt = 0^32,
+                        info = "DoubleRatchetHE_HeaderKeys", L = 64)
+                   -> AES key (32) | HMAC key (32)
+\end{lstlisting}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+\node[box,fill=blue!6] (rk0) at (0,0) {root key};
+\node[box,fill=blue!6] (rk1) at (8,0) {next root key};
+\node[box,fill=orange!10] (dh) at (4,1.6) {X25519 output};
+\node[box,fill=blue!6] (kdf) at (4,0) {KDF\_RK};
+\node[box,fill=green!10] (ck) at (4,-1.7) {chain key $CK_n$};
+\node[box,fill=green!10] (ck2) at (9,-1.7) {$CK_{n+1}$};
+\node[box,fill=green!10] (nhk) at (0,-1.7) {next header key};
+\node[box,fill=yellow!15] (mk) at (4,-3.5) {message key $MK_n$};
+\node[box,fill=gray!12] (aead) at (0.2,-5.3) {AES key, HMAC key, IV};
+\node[box,fill=gray!12] (addr) at (8,-5.3) {next board address};
+\node[box,fill=gray!12] (old) at (12,-3.5) {current address};
+\draw[msg] (rk0) -- (kdf);
+\draw[msg] (dh) -- (kdf);
+\draw[msg] (kdf) -- (rk1);
+\draw[msg] (kdf) -- (ck);
+\draw[msg] (kdf) -- (nhk);
+\draw[msg] (ck) -- node[lbl,above] {HMAC 0x02} (ck2);
+\draw[msg] (ck) -- node[lbl,right] {HMAC 0x01} (mk);
+\draw[msg] (mk) -- node[lbl,left] {HKDF} (aead);
+\draw[msg] (mk) -- node[lbl,above right] {HKDF} (addr);
+\draw[msg] (old) -- node[lbl,below right] {salt} (addr);
+\end{tikzpicture}
+\caption{Key derivation. A DH ratchet step runs KDF\_RK twice (receiving chain, then a
+new own pair and the sending chain).}
+\label{fig:kdf}
+\end{figure}
+
+\subsection{Sending a message}
+
+\begin{enumerate}
+\item The application payload is JSON \texttt{\{type, text, ts\}} (\texttt{type} is
+  \texttt{hello} or \texttt{text}).
+\item \textbf{Padding.} Padm\'e on the length-prefixed plaintext:
+  $len(pt)_{4} \,\Vert\, pt \,\Vert\, 0\ldots$, total length
+  $\max(\mathrm{padme}(4+len), 64)$. $\mathrm{padme}(L)$ rounds $L$ up so that the low
+  $E-S$ bits are zero, with $E=\lfloor\log_2 L\rfloor$ and
+  $S=\lfloor\log_2 E\rfloor+1$.
+\item Derive MK from CKs and advance the chain.
+\item \textbf{Header} (40 bytes): $dh\_pub(32) \,\Vert\, PN(4) \,\Vert\, Ns(4)$,
+  encrypted as $iv \,\Vert\, \mathrm{AES\text{-}256\text{-}CBC}(header) \,\Vert\,
+  \mathrm{HMAC}(iv \,\Vert\, c)$ with a \emph{random} IV, because the header key is
+  reused: 96 bytes.
+\item \textbf{Body}: $c = \mathrm{AES\text{-}256\text{-}CBC}(padded)$ with PKCS\#7, key
+  and IV from MK, followed by $\mathrm{HMAC}(AD' \,\Vert\, c)$ where
+  $AD' = 00000000 \,\Vert\, enc\_header$ (the application associated data is empty).
+\item Derive the next address. The ratchet state is committed only if every step
+  succeeded.
+\end{enumerate}
+
+Example: a payload of up to 60 bytes is padded to 64 bytes and yields a 112-byte
+ciphertext (80 bytes of CBC output and a 32-byte tag).
+
+\subsection{Receiving: transactional decryption}
+
+\begin{enumerate}
+\item The whole ratchet state, including skipped keys, is \textbf{deep-copied}; all
+  following changes happen on the copy.
+\item Check lengths (header exactly 96 bytes; body a multiple of 16 plus a tag).
+\item Try stored skipped keys: the header must open under the stored header key and
+  carry the stored counter.
+\item Otherwise open the header with HKr (same chain) or with NHKr (DH ratchet step:
+  skip to PN, ratchet, new own key pair).
+\item Skip to the header counter, storing keys. More than 1\,000 skipped messages in a
+  chain is an error; at most 2\,000 keys are stored in total, oldest evicted first.
+\item Verify the HMAC in constant time and only then decrypt; remove the padding.
+\item Only now replace the live state with the copy and advance the receive address.
+  On \emph{any} failure the copy is wiped and the session is byte-for-byte unchanged.
+\end{enumerate}
+
+\subsection{Serialisation}
+
+The session is saved as a versioned binary blob:
+
+\begin{lstlisting}
+"E2EE" | 0x01 | role(1) | flags(2)
+DHs_priv | DHr | RK | CKs | CKr | HKs | HKr | NHKs | NHKr     (32 bytes each)
+Ns(4) | Nr(4) | PN(4) | send_addr(32) | recv_addr(32)
+n_skipped(4) | n_skipped * { HK(32) | n(4) | MK(32) }
+SHA-256 over all preceding bytes (32)
+\end{lstlisting}
+
+Unknown version or flags, wrong length, more than 2\,000 skipped entries or a checksum
+mismatch are rejected. \textbf{The SHA-256 detects corruption only; it is not
+authentication.} The blob contains every session secret and is protected solely by the
+storage envelope (Section~\ref{sec:m-storage}).
+
+\subsection{Why it is secure}
+
+\begin{itemize}
+\item \textbf{Forward secrecy:} chain keys advance through a one-way function and used
+  message keys are wiped, so a later state does not reveal earlier messages.
+\item \textbf{Post-compromise recovery:} each change of direction mixes a fresh X25519
+  result into the root key, which locks out a passive attacker who copied an earlier
+  state.
+\item \textbf{Header privacy:} ratchet keys and counters are not visible on the board.
+\item \textbf{Integrity:} encrypt-then-MAC over header and body, tags compared in
+  constant time, verification before decryption (no CBC padding oracle).
+\item \textbf{Robustness:} forged or corrupted notes cannot advance or damage the state
+  (\textsc{Test}).
+\item \textbf{Randomness:} only \code{SecRandomCopyBytes}; failure returns an error,
+  there is no weaker fallback. A low-order public key is rejected.
+\end{itemize}
+
+\subsection{Limitations}
+
+\subsubsection*{W-01: the note address is not authenticated (confirmed)}
+This is weakness \wref{01}.
+
+
+The associated data covers the encrypted header but \emph{not} the address the note was
+read from, while the next receive address is derived from that very address. Anyone
+able to post notes can therefore copy the content of a \emph{later} genuine note of the
+same chain (for example message 2) to the address the receiver is currently watching
+(that of message 1):
+
+\begin{enumerate}
+\item the copy authenticates and decrypts as message 2, message 1's key is stored as
+  skipped;
+\item the receiver computes
+  $\mathrm{HKDF}(MK_2, \textit{address of message 1})$, an address nobody will ever
+  write to;
+\item that direction of the conversation is permanently dead until the users pair
+  again.
+\end{enumerate}
+
+\textsc{Test}: reproduced against the baseline library with a local program: the copy
+returned success, and the receiver's new address matched none of the sender's three
+note addresses. The app-level attack (posting the copy to a node) was not run; by code
+reading nothing above the library checks the position of a note. The attacker needs no
+key. It needs to know or guess which notes belong together: a node that receives them
+in one upload can, and others can copy many candidates at about 4\,096 hashes each. The
+receiver must not yet have processed message 1 when the copy arrives (for example
+because the app is in the background); the copy can carry an earlier timestamp so that
+it is tried first. Confidentiality and authenticity of content are not broken; the
+effect is a denial of service and loss of message 1. The library README states that
+out-of-order reading ``cannot happen'' on a real board; that holds for honest posting
+only. A fix is to include the address in the associated data (a wire-format change in
+both implementations).
+
+\subsubsection*{Other limitations}
+
+\begin{itemize}
+\item No identity keys, X3DH or safety numbers (\wref{02}).
+\item Skipped keys have no expiry by time, only by count.
+\item Padm\'e leaves the length bucket visible; the minimum bucket hides short texts.
+\item The in-order address chain makes the loss of one note fatal for its direction.
+\item In \code{e2ee_decrypt} the successful path copies the temporary state into the
+  session but does not wipe the stack copy (\wref{16}).
+\item Wiping applies to the C library's buffers; Swift copies are not reliably wiped.
+\item The C session is not thread-safe; the Swift wrapper serialises every call with a
+  lock.
+\item Not post-quantum; not independently audited; constant-time behaviour of the
+  platform primitives is assumed.
+\end{itemize}

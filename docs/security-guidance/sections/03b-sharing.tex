@@ -1,0 +1,129 @@
+\section{Sharing: invite creation and acceptance}
+\label{sec:sharing}
+
+\subsection{Invite format}
+
+\begin{longtable}{@{}L{0.14}L{0.09}L{0.14}L{0.52}@{}}
+\toprule
+\textbf{Offset} & \textbf{Bytes} & \textbf{Field} & \textbf{Meaning} \\
+\midrule
+\endhead
+0 & 1 & version & Always \texttt{0x01}. \\
+1 & 32 & SK & Shared secret: the initial root key and the seed of the first two
+addresses. \textbf{Secret.} \\
+33 & 32 & HKa & Header key for the joiner's first sending chain. \textbf{Secret.} \\
+65 & 32 & NHKb & Next header key for the inviter's first sending chain.
+\textbf{Secret.} \\
+97 & 32 & bob\_pub & Inviter's initial X25519 public key. \\
+\midrule
+Total & 129 & & Encoded as unpadded base64url: 172 characters; also shown as a QR code
+(error-correction level M). \\
+\bottomrule
+\end{longtable}
+
+\subsection{Step by step}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+\node[actor] (a) at (0,0) {Inviter (Bob)};
+\node[actor] (b) at (6.2,0) {Bulletin board};
+\node[actor] (c) at (12.4,0) {Joiner (Alice)};
+\foreach \x in {0,6.2,12.4} \draw[lifeline] (\x,-0.45) -- (\x,-10.6);
+\node[act] at (0,-1.1) {random SK, HKa, NHKb\\new X25519 pair\\addresses from SK};
+\draw[msg, dashed] (0,-2.4) -- node[lbl,above] {invite, out of band (QR / copy / share)} (12.4,-2.4);
+\node[act] at (12.4,-3.6) {check length, version\\new X25519 pair\\root KDF with DH};
+\node[act] at (12.4,-4.9) {encrypt \texttt{hello}\\(display name)\\save, mine note};
+\draw[msg] (12.4,-6.0) -- node[lbl,above] {note at address A$\to$B} (6.2,-6.0);
+\draw[msg] (6.2,-6.7) -- node[lbl,above] {sync} (0,-6.7);
+\node[act] at (0,-7.8) {decrypt, DH ratchet\\discard stored invite\\sending now possible};
+\draw[msg] (0,-9.0) -- node[lbl,above] {first reply at address B$\to$A} (6.2,-9.0);
+\draw[msg] (6.2,-9.7) -- node[lbl,above] {sync} (12.4,-9.7);
+\end{tikzpicture}
+\caption{Pairing. The only message that does not cross the bulletin board is the invite
+itself.}
+\label{fig:pair}
+\end{figure}
+
+\begin{enumerate}
+\item \textbf{Create} (\code{e2ee_invite_create}). The library draws 96 random bytes
+  (SK, HKa, NHKb) and an X25519 key pair from \code{SecRandomCopyBytes}, initialises
+  the ratchet as Bob ($RK = SK$, $NHKs = NHKb$, $NHKr = HKa$), derives the receive
+  address A$\to$B and send address B$\to$A, and returns the 129 bytes. The temporary
+  secrets and the private-key copy are wiped. The inviter cannot send yet.
+\item \textbf{Hand over.} The app shows the QR code and the text, with \emph{Copy} (to
+  the general pasteboard) and \emph{Share} (system share sheet). The inviter keeps the
+  invite in the encrypted conversation file, so it can be shown again, until the first
+  message from the contact is decrypted.
+\item \textbf{Accept} (\code{e2ee_invite_accept}). After base64url decoding (white
+  space ignored) the length must be 129 and the version \texttt{0x01}. The joiner
+  generates its ratchet pair, computes
+  $(RK, CKs, NHKs) = \mathrm{KDF_{RK}}(SK, \mathrm{DH}(DHs, bob\_pub))$ and sets
+  $HKs = HKa$, $NHKr = NHKb$. A low-order \texttt{bob\_pub} (all-zero DH output) is
+  rejected. The joiner does not store the invite.
+\item \textbf{Hello.} The joiner automatically sends a message of type \texttt{hello}
+  carrying its optional display name. It is an ordinary encrypted note.
+\item \textbf{Completion.} On decrypting it, the inviter performs its first DH ratchet
+  step, may adopt the display name as the nickname (only if the inviter typed none),
+  erases the stored invite and can now send.
+\end{enumerate}
+
+\subsection{Why it is secure, if the channel is}
+
+\begin{itemize}
+\item SK has 256 bits of entropy and cannot be guessed. Addresses and header keys are
+  unknown to anyone who has not seen the invite.
+\item Message bodies depend on SK \emph{and} on a Diffie--Hellman result between the
+  joiner's fresh private key and the inviter's private key, neither of which is in the
+  invite. A party who only \emph{observes} a leaked invite, and holds neither private
+  key, cannot decrypt message bodies (\textsc{Code}: this follows from the key
+  derivation; it is an argument about the construction, not a test result).
+\item The inviter's initial private key is replaced at the first ratchet step, so
+  recorded first messages cannot be recovered from the invite later.
+\end{itemize}
+
+\subsection{Security analysis of the invite}
+\label{sec:invite-analysis}
+
+\begin{longtable}{@{}L{0.22}L{0.69}@{}}
+\toprule
+\textbf{Property} & \textbf{Finding} \\
+\midrule
+\endhead
+Secrets in clear & SK, HKa and NHKb are readable by anyone who sees the QR code or
+text. Pasteboard managers, Universal Clipboard, screenshots, chat applications used to
+forward it and camera bystanders are realistic leaks. The app sets no expiry and no
+local-only option on the pasteboard item (\wref{11}). \\
+Possession is authentication & Whoever presents a message built from the invite is
+accepted as the contact. There are no identity keys, signatures or X3DH, and no safety
+number or fingerprint for the users to compare (\wref{02}). \\
+No identity binding & The invite names neither party and the ratchet associated data is
+empty, so nothing cryptographic ties the session to a person or device. \\
+No expiry, no single use & Neither the library nor the app records that an invite was
+used. A second accept succeeds on the same or another device (\wref{03},
+\textsc{Test}). \\
+First note wins & Both acceptors write their first note to the same address. The
+inviter adopts whichever decrypts first (notes at an address are tried in order of
+their \emph{sender-chosen} timestamp, then hash). Afterwards the other acceptor's note
+is at an address no longer read, and it cannot decrypt the inviter's replies
+(\textsc{Test}). \\
+Misleading status & The joiner's screen shows \emph{Secure session established} as soon
+as \emph{any} peer holds the \texttt{hello} note, not when the inviter has accepted it
+(\textsc{Code}: \code{SessionLine}). A displaced joiner therefore sees success and then
+silence. \\
+Active attack at first contact & An attacker who can \emph{replace} the invite in
+transit gives the joiner an invite of its own and itself joins the inviter's. It then
+relays and reads everything, and neither side can detect it. An attacker who can only
+\emph{copy} it and joins first impersonates the contact. \\
+Leak seen later & A copy obtained after pairing does not decrypt bodies, but HKa and
+NHKb open the \emph{headers} of the joiner's first sending chain and the inviter's first
+one (\textsc{Test}), letting the holder pick those notes out of the public board and
+link them to this conversation. \\
+Inviter compromised before pairing & The saved state then holds both the invite and the
+initial private key; the joiner's first messages can be decrypted. \\
+\bottomrule
+\end{longtable}
+
+\textbf{Guidance to users.} Exchange the invite face to face by QR code where possible,
+use it once, and treat a chat that stays silent after joining as possibly hijacked:
+delete it on both sides and pair again.

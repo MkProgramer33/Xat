@@ -1,0 +1,301 @@
+\chapter{Security measures}
+\label{ch:measures}
+
+Each measure is described as \emph{what}, \emph{how}, \emph{evidence} and
+\emph{residual risk}. Test counts refer to Appendix~\ref{app:evidence}.
+
+\section{Man-in-the-middle: node public-key pinning}
+\label{sec:m-pinning}
+
+\textbf{What.} Stops an interceptor from impersonating a node on the HTTPS link.
+
+\textbf{How.} Section~\ref{sec:enrollment}. \code{NodeTrustDelegate} compares the
+SHA-256 of the leaf certificate's SubjectPublicKeyInfo with the stored pin in
+constant time; only a matching key yields a credential, there is no fallback to system
+trust, the challenge host must be the node's host, and redirects are refused. The
+client additionally refuses a response if no key was ever checked. One
+\code{URLSession} per node holds that node's pin. The node keeps a persistent key so
+that the pin survives restarts and certificate renewal.
+
+\textbf{Evidence.} \textsc{Test}: \code{NodePinningTests} (19 tests), including pins
+equal to values computed with \texttt{openssl}, renewal with the same key accepted,
+another key refused, learned-pin conflicts ignored, flooding not evicting pinned nodes,
+and real TLS connections to an in-process server in which an impostor receives no
+request; node \code{identity_test.py} (33 checks: pin stable across restart, equal to
+\texttt{openssl}, carried in peer lists). \textsc{Report}: a two-node, two-simulator
+run in which a node restarted with a new key was shown as mismatched, received no
+messages and stayed refused after another node advertised the new pin.
+
+\textbf{Residual risk.} Trust on first use and learned pins (\wref{04}); pins stored
+unprotected (\wref{12}); no rotation or revocation; the LAN link is outside the measure
+(\wref{06}); node-to-node requests are not bound to the pin (\wref{10}). A compromised
+legitimate node still sees metadata. Not tested with an interception proxy, a public
+host name (App Transport Security may reject a self-signed certificate there) or a
+physical device.
+
+\section{Dynamic tampering: integrity checks and security policy}
+\label{sec:m-integrity}
+
+\textbf{What.} Detects a hostile runtime and reacts according to one central policy.
+
+\textbf{How: checks} (\code{IntegrityChecks}).
+
+\begin{longtable}{@{}L{0.18}L{0.73}@{}}
+\toprule
+\textbf{Check} & \textbf{Method} \\
+\midrule
+\endhead
+Debugger & \texttt{sysctl(KERN\_PROC)}, flag \texttt{P\_TRACED}. \\
+Anti-attach & Release builds only: \texttt{ptrace(PT\_DENY\_ATTACH)}, resolved with
+\texttt{dlsym}, called when no debugger is detected. \\
+Jailbreak & Existence of 13 characteristic paths (including \texttt{/var/jb}); ability
+to open the URL schemes \texttt{cydia}, \texttt{sileo}, \texttt{zbra}; creating a file
+under \texttt{/private}; write access to \texttt{/}. Skipped on the Simulator and for
+iOS apps on a Mac. \\
+Injected libraries & Loaded image file names containing \texttt{frida},
+\texttt{substrate}, \texttt{substitute}, \texttt{libhooker}, \texttt{ellekit},
+\texttt{tweakinject}, \texttt{tweakloader}, \texttt{cycript} or
+\texttt{sslkillswitch}. \\
+Injection variable & Non-empty \texttt{DYLD\_INSERT\_LIBRARIES}. \\
+Identity & Bundle identifier equals the expected one; if an embedded provisioning
+profile exists, its team identifier contains the expected one. \textbf{The code
+signature itself is not verified.} \\
+\bottomrule
+\end{longtable}
+
+\textbf{How: reaction} (\code{SecurityPolicy}). Checks run at launch, before saved data
+is loaded, and each time the app returns to the active state. Findings are always
+logged.
+
+\begin{longtable}{@{}L{0.18}L{0.49}L{0.24}@{}}
+\toprule
+\textbf{Reaction} & \textbf{Effect} & \textbf{Where it applies} \\
+\midrule
+\endhead
+\texttt{logOnly} & Log. & Debug builds \\
+\texttt{warn} & Log and show a dismissible red banner; nothing is blocked. &
+\textbf{Release default} \\
+\texttt{restrict} (strict mode) & Also: the storage key is dropped and the store refuses
+to load, read or write for the rest of the process; chats, sessions and board are
+released from memory. Networking is not stopped. Saved files are not deleted. & Only if
+the one-line build default is changed; not enabled \\
+\bottomrule
+\end{longtable}
+
+The default is a deliberate trade-off: a false positive must not lock a user out of
+their messages, and crashing would itself reveal the check.
+
+\textbf{Evidence.} \textsc{Test}: \code{IntegrityTests} (17 tests, with injected fake
+environments) and the strict-mode tests in \code{SecureStoreTests}. \textsc{Report}: on
+the Simulator, a traced process was reported in Debug and Release; attaching
+\texttt{lldb} to a running Release build failed while attaching to a Debug build
+succeeded.
+
+\textbf{Residual risk} (\wref{14}). Every check can be patched or hooked. Library
+detection is by name. Rootless jailbreaks may evade the write probes. The jailbreak
+heuristics have only ever run against fakes: no physical or jailbroken device was used.
+The team check disappears if the profile is removed, and App Store builds have none. A
+debugger attached between two checks is only noticed at the next one. \texttt{ptrace}
+is not a public iOS interface and may be an App Review problem. The banner is hidden
+behind presented sheets. The check strings are readable in the Release binary
+(\textsc{Test}). The build emits four main-actor isolation warnings in
+\code{IntegrityChecks.swift}.
+
+\section{Patching: App Attest (design only)}
+\label{sec:m-attest}
+
+\textbf{Status: not implemented as a measure. This version offers no protection against
+a patched or repackaged client.}
+
+\textbf{What exists.} \code{AppAttest.swift} wraps \code{DCAppAttestService} (support
+check, key generation with the key identifier stored in the Keychain, attestation with
+$\mathrm{SHA\text{-}256}(challenge)$, assertion with
+$\mathrm{SHA\text{-}256}(body \,\Vert\, challenge)$). It compiles and \textbf{nothing
+calls it}; there is no entitlement, server verifier or gate.
+\code{docs/app-attest-design.md} describes the design: the node issues a single-use
+challenge, verifies the attestation chain to Apple's App Attest root, stores the public
+key and counter, and requires assertions on writes, with \emph{off}, \emph{observe} and
+\emph{enforce} modes.
+
+\textbf{Why it matters.} It is the only anchor in this design that a controlled device
+cannot patch, because the decision is taken on a server.
+
+\textbf{Needed to implement it.} App Attest capability and entitlement, a real App ID, a
+physical device, a CBOR and X.509 verifier with a challenge store and atomic counter,
+and negative tests. In addition, the design gates \texttt{/putnotes} and
+\texttt{/getnotesbyhash}, but the node also accepts notes through \texttt{/addnote} and
+serves them through \texttt{/getnotesjson}; these must be gated or removed, and
+node-to-node replication needs a separate rule.
+
+\textbf{Residual risk even when implemented.} It identifies the app, not the user's
+intent; it does not protect a hooked genuine app, the node, or availability.
+
+\section{Reverse engineering: compiler hardening}
+\label{sec:m-hardening}
+
+\textbf{What.} Removes debugging aids and symbols from the shipped binary.
+
+\textbf{How.} \code{xat/Config/Release.xcconfig}, applied to the Release configuration
+of the app target: \texttt{STRIP\_INSTALLED\_PRODUCT}, \texttt{STRIP\_STYLE = all},
+\texttt{DEPLOYMENT\_POSTPROCESSING}, \texttt{COPY\_PHASE\_STRIP},
+\texttt{DEAD\_CODE\_STRIPPING}; dSYM kept beside, not inside, the product;
+\texttt{-O} with whole-module optimisation; testability and NS assertions off; empty
+Swift compilation conditions (no \texttt{DEBUG}); \texttt{-assert-config Release}.
+Stack protection and position-independent execution are toolchain defaults and were
+verified.
+
+\textbf{Evidence.} Unsigned arm64 Release builds for a generic iOS device.
+
+\begin{longtable}{@{}L{0.31}L{0.18}L{0.18}L{0.20}@{}}
+\toprule
+\textbf{Metric} & \textbf{Before hardening} & \textbf{After, same code} &
+\textbf{Baseline} \texttt{79137f0} \\
+\midrule
+\endhead
+Evidence basis & \textsc{Report} & \textsc{Report} & \textsc{Test} \\
+Binary size (bytes) & 1\,940\,112 & 907\,216 & 1\,072\,000 \\
+\texttt{nm -a} lines & 18\,692 & 1\,157 & 1\,302 \\
+Defined symbols & 4\,906 & 1 & 1 \\
+Swift-mangled \texttt{\$s} names & 9\,773 & 962 (imports) & 1\,058 (imports) \\
+Undefined symbols & 1\,155 & 1\,155 & 1\,300 \\
+Test or debug symbol names & 123 & 0 & 0 (see note) \\
+\texttt{\_\_stack\_chk\_guard} imported & yes & yes & yes \\
+PIE flag & yes & yes & yes \\
+DWARF or dSYM inside the app & no & no & no \\
+\bottomrule
+\end{longtable}
+
+Note: the ``before'' and ``after'' columns were measured on the code as it was before
+the other phase-2 measures; the baseline column re-measures the final code, which is
+larger because of those measures. The measurement script reports one match for its
+test-name pattern on the baseline; it is a false positive (the letters occur inside an
+imported CoreFoundation symbol).
+
+\textbf{Residual risk.} This raises effort; it does not stop an analyst. Imported
+symbols, Swift metadata, user-interface texts, protocol constants, the jailbreak and
+hook names and the default seed \texttt{https://localhost:18000} remain readable
+(\wref{15}). There is no symbol, string or control-flow obfuscation (a commercial-tool
+concern, out of scope). The \texttt{E2EECore} package inherits project settings, not
+this file. The two remaining \texttt{\#if DEBUG} blocks (both in
+\code{SecurityPolicy.swift}) select the reaction and anti-attach behaviour; no test
+hooks are compiled in.
+
+\section{Sensitive data at rest: Secure Enclave envelope encryption}
+\label{sec:m-storage}
+
+\textbf{What.} Chats (history, ratchet state, pending invite) and the board file are
+encrypted under a key that cannot leave the device's Secure Enclave.
+
+\textbf{How} (\code{SecureStore}).
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+\node[box,fill=blue!6] (eph) at (0,0) {fresh ephemeral\\P-256 key (per write)};
+\node[box,fill=green!10] (se) at (0,-2.2) {storage public key\\(private half in enclave)};
+\node[box,fill=blue!6] (ecdh) at (4.6,-1.1) {ECDH};
+\node[box,fill=blue!6] (kdf) at (7.4,-1.1) {HKDF-SHA256};
+\node[box,fill=blue!6] (gcm) at (11.2,-1.1) {AES-256-GCM};
+\node[box,fill=gray!12] (pt) at (11.2,0.8) {plaintext JSON};
+\node[box,fill=gray!15] (file) at (8.4,-3.9) {\texttt{XATE} $\Vert$ \texttt{01} $\Vert$ ephemeral public (65) $\Vert$ nonce (12) $\Vert$ ciphertext $\Vert$ tag (16)};
+\draw[msg] (eph) -- (ecdh);
+\draw[msg] (se) -- (ecdh);
+\draw[msg] (ecdh) -- (kdf);
+\draw[msg] (kdf) -- node[lbl,above] {key} (gcm);
+\draw[msg] (pt) -- (gcm);
+\draw[msg] (gcm) -- (file);
+\end{tikzpicture}
+\caption{Sealing a file. Opening performs the ECDH inside the Secure Enclave with the
+stored ephemeral public key.}
+\label{fig:envelope}
+\end{figure}
+
+\begin{itemize}
+\item HKDF salt \code{kalokagathia.xat.secure-store.v1}; shared info = ephemeral public
+  key $\Vert$ storage public key; 32-byte output.
+\item GCM associated data = file header (magic, version, ephemeral key) $\Vert$ file
+  kind (\texttt{conversations} or \texttt{board}), so one file cannot stand in for the
+  other. A random 12-byte nonce per write (CryptoKit default).
+\item Key: \code{SecureEnclave.P256.KeyAgreement}, access control
+  \code{privateKeyUsage}, \code{WhenUnlockedThisDeviceOnly}. An optional
+  \code{userPresence} gate exists and is \textbf{off by default}; it is fixed when the
+  key is created.
+\item Writing needs the public key; reading needs the enclave. A key is created only to
+  write, never to replace a key that merely cannot be accessed.
+\item Writes are atomic, with complete file protection, in a directory excluded from
+  backups.
+\item \textbf{Migration:} a plaintext file from the earlier version is decoded,
+  re-encrypted, verified by decryption, atomically replaced and the unlinked old file
+  zeroed (best effort). After the first sealed write of a kind, a Keychain mark makes
+  plaintext of that kind unacceptable.
+\item \textbf{Failure handling:} unreadable chats raise an error and are never
+  overwritten. A board that is permanently unreadable is moved aside and rebuilt from
+  peers; a locked key or Keychain error leaves it alone.
+\item On the Simulator only, if no enclave is available, a software key in the Keychain
+  is used; that path is not compiled into device builds, which fail instead.
+\end{itemize}
+
+\textbf{Evidence.} \textsc{Test}: \code{SecureStoreTests} (23 tests): round trip, any
+modification detected, wrong or missing key, kind swapping, migration, plaintext
+rejection, no plaintext markers on disk, strict mode. A 10~MiB file was sealed in about
+29~ms and opened in about 41~ms on the Simulator. \textsc{Report}: after the end-to-end
+run all saved files started with \texttt{XATE} and the log named the
+\texttt{secureEnclave} backend.
+
+\textbf{Residual risk} (\wref{13}, \wref{16}). A running unlocked app decrypts by
+design. The enclave cannot hold the X25519 ratchet keys. Public-key encryption does not
+prove who wrote a file; there is no rollback protection; plaintext is accepted before
+the first sealed write of each kind; zeroing on flash storage is not guaranteed; a lost
+key means lost data. What backs the Simulator's enclave was not established, and nothing
+was tested on hardware; the user-presence prompt was never exercised and would block
+the main thread at launch.
+
+\section{Pre-existing and supporting measures}
+
+\subsection{Transactional decryption (denial-of-service fix)}
+
+\textbf{What/how.} Anyone can post to a visible address. Before the fix, the Python
+reference advanced the ratchet before verifying the MAC, so a copied header with a junk
+body permanently desynchronised the receiver. Commit \texttt{dab1093} made the Python
+decryption snapshot and restore its state, consume a skipped key only on success and
+mark failed notes as seen; the C library works on a deep copy and commits only on
+success. The app tries every note at the address.
+\textbf{Evidence.} \textsc{Test}: \code{test_transactional.py} (5 tests), C
+\code{test_tamper_rollback}, Swift tamper test.
+\textbf{Residual risk.} It protects against notes that \emph{fail} verification only;
+see \wref{01} for a genuine note in the wrong place.
+
+\subsection{Padm\'e length padding}
+
+\textbf{What/how.} Plaintexts are padded to Padm\'e buckets with a 64-byte minimum
+before encryption (at most about 12\,\% overhead above the minimum). \textbf{Evidence.}
+\textsc{Test}: C and Python size agreement. \textbf{Residual risk.} The bucket, the
+number and timing of notes stay visible.
+
+\subsection{File protection and backup exclusion}
+
+\textbf{What/how.} \code{completeFileProtection} on every write and
+\code{isExcludedFromBackup} on the data directory; restoring old ratchet state would be
+unsafe. \textbf{Evidence.} \textsc{Code}. \textbf{Residual risk.} Device behaviour not
+tested; preferences are not covered (\wref{12}).
+
+\subsection{Redirect refusal and session isolation}
+
+\textbf{What/how.} Node sessions are ephemeral, ignore caches, refuse all HTTP
+redirects and are specific to one node. \textbf{Evidence.} \textsc{Code}, and the TLS
+tests of Section~\ref{sec:m-pinning}. \textbf{Residual risk.} The node named by a peer
+list is still contacted (\wref{09}).
+
+\subsection{Input validation of untrusted data}
+
+\textbf{What/how.} A strict C JSON parser (valid UTF-8, no lone surrogates, no
+non-integer values where integers are required, nesting limit 64); note limits (64~KiB,
+8 parents); recomputed hash and proof of work; hash table keyed with SipHash-2-4 under a
+random per-board key; fixed-length checks on invites, headers, ciphertexts and saved
+sessions; LAN frame, message and connection limits; filtering of addresses received
+from others; the node validates types and sizes and caps request size.
+\textbf{Evidence.} \textsc{Test}: C unit tests (8\,770 ratchet and 2\,385 DAG checks)
+also under AddressSanitizer and UndefinedBehaviorSanitizer; LAN codec tests;
+replication test (malformed and tampered notes rejected).
+\textbf{Residual risk.} No fuzzing campaign was run. Response sizes from nodes and
+total board size are unbounded (\wref{07}).

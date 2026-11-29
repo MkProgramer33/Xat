@@ -1,0 +1,203 @@
+\chapter{Assumptions and threat model}
+\label{ch:threats}
+
+\section{Assumptions about the security environment}
+
+If one of these does not hold, the claims that depend on it do not either.
+
+\begin{longtable}{@{}L{0.07}L{0.62}L{0.22}@{}}
+\toprule
+\textbf{ID} & \textbf{Assumption} & \textbf{Supports} \\
+\midrule
+\endhead
+A1 & The invite reaches exactly the intended person, unaltered and unobserved. This is
+the central assumption. & O1, O2, O4 \\
+A2 & iOS enforces the sandbox, Keychain access classes and Data Protection; the Secure
+Enclave keeps its keys. A device passcode is set. & O5 \\
+A3 & The operating system and the unlocked device of each user are not compromised while
+the app runs. & O1--O3, O5 \\
+A4 & CommonCrypto, CryptoKit, Security, the TLS stack, Monocypher and the system random
+generator are correct. & All \\
+A5 & Each node pin was taken over an uncompromised first contact or from a trusted
+channel. & Transport authenticity \\
+A6 & For availability, at least one honest reachable node holding the notes, or a
+shared local network, exists. & O6 \\
+A7 & The node operator protects the host and its TLS key. & Transport authenticity \\
+A8 & The build toolchain, the dependencies and the distribution of the app are
+trustworthy. & All \\
+A9 & The chat partner is trusted with the conversation. & O1 \\
+\bottomrule
+\end{longtable}
+
+\section{Assets}
+
+\begin{longtable}{@{}L{0.07}L{0.84}@{}}
+\toprule
+\textbf{ID} & \textbf{Asset} \\
+\midrule
+\endhead
+S1 & Message plaintext, in transit and stored. \\
+S2 & Ratchet secrets and session state. \\
+S3 & The invite. \\
+S4 & Metadata: who communicates, when, from where, which addresses are linked. \\
+S5 & Integrity of the running app. \\
+S6 & Availability of message delivery. \\
+S7 & Stored keys and trust data: storage key, node pins, node keys. \\
+\bottomrule
+\end{longtable}
+
+\section{Adversaries}
+
+\begin{longtable}{@{}L{0.08}L{0.83}@{}}
+\toprule
+\textbf{ID} & \textbf{Adversary and capability} \\
+\midrule
+\endhead
+Ad1 & Passive network observer. \\
+Ad2 & Active interceptor on the node link, or hostile device on the local network. \\
+Ad3 & Malicious or compromised public node. \\
+Ad4 & Person with physical access to a locked or unlocked device, or to its files. \\
+Ad5 & Attacker running the app under a debugger or on a jailbroken device, or shipping
+a patched build. \\
+Ad6 & Any participant of the board: can read all notes, post notes (paying the proof of
+work), register peers. \\
+Ad7 & Holder of a leaked or intercepted invite. \\
+\bottomrule
+\end{longtable}
+
+Ad1--Ad5 follow the phase-2 specification; Ad6 and Ad7 are added here because the
+bulletin board is public and the invite is a bearer secret.
+
+\section{Threats and countermeasures}
+
+\begin{longtable}{@{}L{0.07}L{0.27}L{0.10}L{0.28}L{0.14}@{}}
+\toprule
+\textbf{ID} & \textbf{Threat} & \textbf{By} & \textbf{Countermeasure} &
+\textbf{Residual} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{ID} & \textbf{Threat} & \textbf{By} & \textbf{Countermeasure} &
+\textbf{Residual} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+T01 & Read messages on the wire or at a node & Ad1--3, Ad6 & End-to-end Double Ratchet &
+\wref{02} \\
+T02 & Alter or forge a message & Ad2, Ad3, Ad6 & Encrypt-then-MAC on header and body &
+\wref{02} \\
+T03 & Impersonate a node & Ad2 & Public-key pinning, redirect refusal & \wref{04},
+\wref{12} \\
+T04 & Impersonate the contact or intercept pairing & Ad7 & Out-of-band invite only &
+\wref{02}, \wref{03} \\
+T05 & Desynchronise a chat with junk notes & Ad6 & Transactional decryption & Closed for
+invalid notes \\
+T06 & Desynchronise a chat with relocated genuine notes & Ad3, Ad6 & \emph{None} &
+\wref{01} \\
+T07 & Link addresses to a conversation or person & Ad1--3, Ad7 & Derived addresses,
+header encryption, full-board download & \wref{02}, \wref{05} \\
+T08 & Infer message length & Ad1--3 & Padm\'e & Bucket visible \\
+T09 & Disturb or eavesdrop the LAN link & Ad2 & Content encryption, validation, limits &
+\wref{06}, \wref{07} \\
+T10 & Drop, delay or falsely acknowledge notes & Ad2, Ad3 & Several peers; retry until
+a peer holds the note & \wref{08} \\
+T11 & Exhaust storage, memory or bandwidth & Ad3, Ad6 & Proof of work, size limits,
+backoff & \wref{07} \\
+T12 & Abuse the node (outbound requests, fake peers, memory) & Ad6 & Syntax checks, peer
+pruning & \wref{09}, \wref{10} \\
+T13 & Read stored data from a locked or copied device & Ad4 & Secure Enclave envelope,
+file protection, no backup & \wref{12}, \wref{13} \\
+T14 & Read data from an unlocked device & Ad4 & Optional user-presence gate (off) &
+\wref{11}, \wref{14} \\
+T15 & Replace or roll back stored files & Ad4, Ad5 & Authenticated encryption, kind
+binding, plaintext latch & \wref{13} \\
+T16 & Debug, hook or instrument the app & Ad5 & Integrity checks, anti-attach &
+\wref{14} \\
+T17 & Ship a patched or repackaged client & Ad5 & Identity heuristic only; App Attest
+design & \wref{14} \\
+T18 & Reverse engineer the binary & Ad5 & Stripping and optimisation & \wref{15} \\
+T19 & Harvest secrets from memory or system services & Ad4, Ad5 & Wiping in C &
+\wref{11}, \wref{16} \\
+T20 & Exploit a vulnerable dependency & Ad2, Ad6 & Small dependency set & \wref{17} \\
+\end{longtable}
+
+\section{Register of known weaknesses}
+\label{sec:register}
+
+\textsc{Test} entries were reproduced; the others follow from reading the code.
+
+\begin{longtable}{@{}L{0.09}L{0.11}L{0.52}L{0.17}@{}}
+\toprule
+\textbf{ID} & \textbf{Severity} & \textbf{Weakness} & \textbf{Basis} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{ID} & \textbf{Severity} & \textbf{Weakness} & \textbf{Basis} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\wdef{01} & High & The note address is not authenticated: a genuine later note copied to
+the current address permanently desynchronises that direction. & \textsc{Test}
+(library) \\
+\wdef{02} & High & The invite is a clear-text bearer secret with no identity binding or
+verification: possession authenticates; substitution allows a full interception. &
+\textsc{Code}, \textsc{Test} \\
+\wdef{03} & Medium & An invite can be accepted repeatedly; the first note wins, and a
+displaced joiner is still shown an established session. & \textsc{Test} (library),
+\textsc{Code} (screen) \\
+\wdef{04} & Medium & Trust on first use and peer-supplied pins: an early interceptor is
+pinned; a malicious node can plant a wrong pin on an uncontacted learned node. &
+\textsc{Code} \\
+\wdef{05} & Medium & Metadata: IP, persistent node ID, LAN address and upload origin are
+visible to nodes; node ID and LAN address of registered phones are public. &
+\textsc{Code} \\
+\wdef{06} & Medium & LAN link is unauthenticated plain TCP; node IDs can be claimed by
+anyone; links can be disturbed or occupied. & \textsc{Code} \\
+\wdef{07} & Medium & Availability: 12-bit proof of work, no pruning or rate limit,
+unbounded node responses; the app considers only the first 100\,000 hashes of a node's
+inventory, so on a larger board newer notes are never pulled from that node. &
+\textsc{Code} (not load-tested) \\
+\wdef{08} & Low & ``Sent'' is an unauthenticated claim of a peer, not delivery. &
+\textsc{Code} \\
+\wdef{09} & Medium & Open node API and debug endpoints, development server, no rate
+limits; anyone can make a node, or through peer lists a phone, contact chosen hosts. &
+\textsc{Code} \\
+\wdef{10} & Low & Node-to-node requests do not verify certificates; the pin check uses a
+separate connection at first contact and every 60~s. & \textsc{Code} \\
+\wdef{11} & Medium & Interface leakage: invite copied to the general pasteboard without
+expiry or local-only option; no app-switcher cover; message field keeps keyboard
+learning enabled; messages are selectable. & \textsc{Code} \\
+\wdef{12} & Low & Display name, node ID, node list and pins in plain
+\texttt{UserDefaults}, not authenticated and not excluded from backup. & \textsc{Code}
+\\
+\wdef{13} & Low & Envelope limits: no rollback protection, no writer authentication,
+plaintext accepted before the first sealed write, damaged plaintext board may remain. &
+\textsc{Code} \\
+\wdef{14} & Medium & On-device checks are bypassable, only warn by default, run at
+launch and activation only, and no attestation exists; strict mode leaves networking
+running. & \textsc{Code} \\
+\wdef{15} & Low & Release binary contains the development seed
+\texttt{https://localhost:18000} and readable check strings; no obfuscation. &
+\textsc{Test} \\
+\wdef{16} & Low & Secrets linger in memory: unwiped stack copy after decryption, Swift
+copies, lock drops references only. & \textsc{Code} \\
+\wdef{17} & Low & Dependency hygiene: Python packages mostly unpinned and no lock file;
+the observed node runtime is Python 3.9 with LibreSSL 2.8.3; Monocypher is one patch
+release behind. & \textsc{Test} (versions) \\
+\end{longtable}
+
+\section{Explicitly out of scope}
+
+\begin{itemize}
+\item Compromise of the iOS kernel, the Secure Enclave or the device hardware, and
+  physical side-channel attacks.
+\item A malicious or careless chat partner (copying, screenshots, forwarding).
+\item Anonymity and resistance to a global traffic-analysis adversary.
+\item Coercion of a user, social engineering, shoulder surfing beyond the invite.
+\item Attacks on Apple's toolchain, signing and distribution services.
+\item Cryptanalysis of the standard primitives; quantum adversaries.
+\item Network-level denial of service (jamming, blocking all nodes).
+\item Assurance on physical and jailbroken devices: nothing was tested there.
+\end{itemize}

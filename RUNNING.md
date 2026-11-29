@@ -264,6 +264,10 @@ on the board automatically.
 
 ## Known limitations
 
+The full analysis, with identifiers W-01 to W-17, is in the Security Guidance
+(`docs/security-guidance/`). Where it differs from other parts of this file, the guidance
+is the checked version.
+
 **Transport and nodes (development only)**
 - Node keys are [pinned](#node-pins), but a pin taken on **first use** is only as good as
   that first connection: an attacker already in the middle then gets their own key pinned.
@@ -283,6 +287,12 @@ on the board automatically.
   are kept, and pinned ones and ones that worked are dropped last). A hostile LAN device can disturb or
   occupy the LAN connections.
 - The check mark means *a peer says it has the note*, not that the contact received it.
+- The node API, including its debug endpoints, is open to anyone; `/peers` shows the ID and
+  LAN address of every registered phone. Requests between nodes don't verify certificates:
+  the pin is checked on a separate connection at first contact and every 60 s.
+- The app considers only the first 100,000 hashes of a node's inventory and does not limit
+  the size of a node's answers.
+- The default seed `https://localhost:18000` is also compiled into Release builds.
 - Nodes are in-memory processes without rate limits. If every node and phone holding a
   note loses it before the contact reads it, that direction of the chat stops working.
   Phones keep their boards, so this now needs all of them to lose it.
@@ -302,16 +312,37 @@ on the board automatically.
   who announces a note first.
 
 **Keys and storage**
-- Session state, including all ratchet secrets, is saved with the messages in one file
-  in Application Support, with iOS file protection and excluded from backups. It is
-  **not** wrapped with a Secure Enclave key or stored in the Keychain.
-- Message history and the pending invite are stored unencrypted beyond file protection.
-- Swift copies of secrets (`Data`, strings) are not reliably wiped; the C library wipes
-  its own buffers.
+- Chats (history, ratchet state, pending invite) and the board file are encrypted under a
+  Secure Enclave P-256 key (ECDH, HKDF, AES-256-GCM), with iOS file protection and excluded
+  from backups. This protects data at rest only: a running, unlocked app decrypts it. The
+  optional Face ID / passcode gate is off by default. Not tested on a physical device.
+- There is no rollback protection and no proof of who wrote a file; plaintext files of the
+  earlier version are accepted until the first encrypted write of each kind; a damaged
+  unencrypted board that was set aside (`dag.json.corrupt`) can stay in plain text. A lost
+  key means lost chats.
+- The display name, node ID, node list and pins stay in plain text in `UserDefaults`.
+- Swift copies of secrets (`Data`, strings) are not reliably wiped, and the C library leaves
+  a stack copy of the ratchet state after a successful decryption.
+- The invite is copied to the general pasteboard without expiry; there is no app-switcher
+  cover or app lock.
 - Chats created with the earlier mock engine can't be restored: delete them and pair again.
+
+**Device integrity and distribution**
+- Debugger, jailbreak, injection and identity checks are deterrents that can be patched out.
+  Release builds only warn; strict mode exists but is not enabled.
+- App Attest is design-only (`docs/app-attest-design.md`): nothing detects a patched client.
+- Release hardening strips symbols but does not obfuscate.
 
 **Protocol**
 - No identity keys or X3DH: possession of the invite is the only authentication.
+- An invite can be accepted more than once. The inviter takes whichever first note it can
+  decrypt; the other joiner still sees *Secure session established* and then silence.
+- Someone holding only a copy of an invite cannot decrypt message bodies, but can open the
+  headers of each side's first sending chain; someone who replaces it in transit can
+  intercept the whole conversation.
+- **The note address is not authenticated.** Anyone who copies a later genuine note to the
+  address the receiver is watching can permanently desynchronise that direction
+  (reproduced against the C library; not yet fixed).
 - The address chain assumes notes are read in order (see `E2EE/libe2ee/README.md`).
 
 **Python reference vs. C**

@@ -1,0 +1,76 @@
+\chapter{App purpose}
+\label{ch:purpose}
+
+\section{What the application does}
+
+\texttt{xat} is a one-to-one text chat for two people who can hand each other a short
+secret (an \emph{invite}) through a channel of their own, for example by showing a QR
+code face to face. There are no accounts, phone numbers, usernames or contact
+directory, and no central message server.
+
+Messages travel through a \emph{public bulletin board}: an append-only collection of
+notes, linked into a directed acyclic graph (DAG) by hashes and protected against
+cheap flooding by a small proof of work. Everyone who takes part in the network can
+copy the whole board. A note holds only an encrypted header, a ciphertext and an
+address that changes with every message; the two chat partners are the only parties
+expected to know which addresses are theirs.
+
+Every iPhone is a full peer: it keeps a copy of the board, mines its own notes and
+validates the notes it receives. Phones synchronise with always-on public nodes over
+HTTPS and with each other directly on a shared local network (Bonjour discovery), so a
+conversation survives the loss of any single node, and continues on one Wi-Fi network
+with no node at all.
+
+\section{Functions available to the user}
+
+\begin{itemize}
+\item Create an invite (QR code or text) and join a chat with an invite (paste or
+  camera scan).
+\item Send and receive text messages; see whether a message is only on this phone
+  (\emph{pending}) or has been seen on at least one other peer (\emph{sent}).
+\item Delete a conversation; set an optional display name that is sent, encrypted, to
+  the contact on joining.
+\item Manage seed nodes and node key pins, and inspect learned nodes and nearby phones.
+\end{itemize}
+
+Not offered: group chats, attachments, voice or video, push notifications, background
+reception, multi-device use, key verification between contacts, message expiry, an
+application lock.
+
+\section{Security objectives and how far they are met}
+
+\begin{longtable}{@{}L{0.07}L{0.34}L{0.50}@{}}
+\toprule
+\textbf{ID} & \textbf{Objective} & \textbf{Status in this version} \\
+\midrule
+\endhead
+O1 & Only the two partners can read message content. &
+Met if the invite reached the intended person, and only that person, unaltered. The
+invite is the sole authentication (\wref{02}). \\
+O2 & A received message was produced by the partner and not altered. &
+Met for content under the same condition (authenticated encryption of header and
+body). The note address is not authenticated, which allows a denial of service
+(\wref{01}). \\
+O3 & Past messages stay protected after a key compromise; security recovers after a
+later exchange. & Provided by the Double Ratchet for ciphertext on the board. It does
+not cover the message history kept on the phone, which is retained until the chat is
+deleted. \\
+O4 & Outsiders cannot tell which notes belong to a conversation. &
+Partly met: addresses are derived from message keys. Upload timing and IP addresses,
+and the header keys inside an invite, weaken it (\wref{02}, \wref{05}). \\
+O5 & Saved data is unreadable from storage alone. &
+Met for chats and the board file with a Secure Enclave key (device behaviour not
+tested on hardware). Preferences stay in plain text (\wref{12}). \\
+O6 & No single server is required. & Met for nodes already learned or a shared local
+network. There is no NAT traversal or push delivery. Availability against a deliberate
+attacker is weak (\wref{07}). \\
+O7 & A tampered runtime is noticed. & Best-effort detection with a warning by default;
+no server-side attestation (\wref{14}). \\
+\bottomrule
+\end{longtable}
+
+\section{Non-goals}
+
+Anonymity against a network observer, resistance to a global traffic analyst,
+protection against a malicious chat partner (who can always copy what they receive),
+protection of an unlocked and compromised device, and post-quantum security.

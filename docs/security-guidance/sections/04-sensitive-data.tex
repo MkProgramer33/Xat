@@ -1,0 +1,141 @@
+\chapter{Sensitive data}
+\label{ch:data}
+
+\section{Where data can be}
+
+\begin{longtable}{@{}L{0.17}L{0.74}@{}}
+\toprule
+\textbf{Location} & \textbf{Protection that applies} \\
+\midrule
+\endhead
+C heap/stack & Process isolation. The library wipes its secrets with
+\code{crypto_wipe} when freeing, on rollback and in temporary buffers. \\
+Swift memory & Process isolation only. \code{Data} and \code{String} copies are not
+reliably wiped; locking the app drops references, it does not erase. \\
+Sealed files & AES-256-GCM envelope under a Secure Enclave key, plus complete iOS file
+protection, in a directory excluded from backups. \\
+Keychain & Generic-password items, service \code{kalokagathia.xat.secure-store},
+\code{kSecAttrAccessibleWhenUnlockedThisDeviceOnly} (not synchronised, not restored to
+another device). \\
+\texttt{UserDefaults} & \textbf{Plain text.} Only the iOS sandbox and default data
+protection. The app does not exclude it from backups. \\
+Network & TLS with pinned key to nodes; plain TCP on the LAN. Content is end-to-end
+encrypted in both cases. \\
+\bottomrule
+\end{longtable}
+
+\section{Inventory of sensitive assets}
+
+\begin{longtable}{@{}L{0.18}L{0.30}L{0.23}L{0.17}@{}}
+\toprule
+\textbf{Asset} & \textbf{Where it lives} & \textbf{Protection and lifetime} &
+\textbf{Who can see it} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Asset} & \textbf{Where it lives} & \textbf{Protection and lifetime} &
+\textbf{Who can see it} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+Message history (plaintext, time, direction) & Swift memory; screen;
+\code{conversations.json} & Sealed on disk; kept until the chat is deleted. No expiry.
+& The user, the contact, code running in the unlocked app \\
+Message being sent or received & Draft field; payload JSON in Swift; padded buffer in C
+& C buffers wiped; Swift copies not wiped & As above; the keyboard sees what is typed
+(\wref{11}) \\
+Invite (SK, HKa, NHKb, bob\_pub) & C array in the factory (wiped); Swift \code{Data};
+QR image; pasteboard; share sheet; sealed file of the \emph{inviter} & Inviter keeps it
+until the first message from the contact is decrypted. Outside copies are not
+controlled. & Anyone who sees the code or pasteboard (\wref{02}, \wref{11}) \\
+Ratchet private key DHs & C session; serialised blob in Swift; sealed file & Replaced at
+each DH ratchet step & App process only \\
+Root and chain keys (RK, CKs, CKr) & Same & Overwritten as the ratchet advances & Same
+\\
+Header keys (HKs, HKr, NHKs, NHKr) & Same; HKa and NHKb also in the invite & Rotate at
+DH ratchet steps & Same, plus invite holders for the first chains \\
+Message keys MK & C stack; skipped keys in the session & Wiped after use; skipped keys
+until used or evicted & App process only \\
+Board addresses (current) & C session, sealed file; public once a note is posted &
+Change per message & Linking them to a chat needs keys \\
+Conversation metadata (nickname, creation time, roles, delivery state, note hashes) &
+\code{conversations.json} & Sealed & App process \\
+Storage private key & Secure Enclave; opaque blob in Keychain
+(\code{storage-key.secureEnclave}) & Non-extractable; no rotation; not deleted by the
+app & Usable only by this app on this device \\
+Per-file ephemeral key and AES key & Memory during a read or write & One per write &
+App process \\
+Migration marks (\code{sealed.conversations}, \code{sealed.board}) & Keychain &
+Permanent; make plaintext files unacceptable afterwards & App process \\
+Board copy (all notes of the network) & C DAG; \code{dag.json} & Sealed on disk; never
+pruned. Notes are public ciphertext. & Content public to participants \\
+Set-aside board \code{dag.json.corrupt} & Application Support & Whatever the original
+was; a damaged \emph{unencrypted} board of an earlier version stays in plain text
+(\wref{13}) & Anyone with file access \\
+Display name & \texttt{UserDefaults} (\texttt{displayName}); inside the encrypted
+\texttt{hello} & Plain text locally & Contact; anyone with file or backup access \\
+Node ID (random UUID) & \texttt{UserDefaults} (\texttt{nodeID}); network & Lifetime of
+the installation & Nodes, registered phones, LAN \\
+Seed list & \texttt{UserDefaults} (\texttt{seedNodes}) & Plain text & Anyone with file
+or backup access \\
+Node records: addresses, pins, pin source and time, refused pin, last success, last
+error, retry and registration times & \texttt{UserDefaults} (\texttt{knownNodes}) &
+Plain text; integrity matters (pins) & Same; modifiable by an attacker with write
+access (\wref{12}) \\
+Node TLS private key & Node disk, \texttt{key.pem} (PKCS\#8, unencrypted, mode 0600) &
+Until deleted by hand; certificate valid 10 years & Node operator and anyone who
+compromises the host \\
+App Attest key identifier & Keychain, design only & \emph{Not created by this version}
+& --- \\
+Screen contents & iOS app-switcher snapshot & Not covered by the app (\textsc{Unverified}
+platform behaviour; no mitigation in code) & Anyone who can view or extract the
+snapshot \\
+System log & Unified logging & Entries marked public: node host and port, pins, LAN
+peer IDs, note hashes, integrity findings, error texts. No message text or keys are
+logged (\textsc{Code}). & Anyone who can read the device log \\
+\end{longtable}
+
+\section{Metadata exposed to others}
+
+\begin{longtable}{@{}L{0.25}L{0.66}@{}}
+\toprule
+\textbf{Observer} & \textbf{What it learns} \\
+\midrule
+\endhead
+Public node & The phone's IP address; its persistent node ID; its LAN address and port;
+when it is in the foreground (registration every 30~s, synchronisation every 2.5~s);
+which notes it \emph{uploads} (usually notes it wrote or heard on its LAN), hence links
+between their changing addresses; every note's address, size bucket, timestamp and
+parents. It does \emph{not} learn from downloads which addresses the phone reads,
+because the phone fetches everything it lacks. \\
+Anyone who can reach a node & The whole board; and through \texttt{GET /peers} or
+\texttt{/}, the node ID and LAN address of every phone currently registered there
+(\wref{05}, \wref{09}). \\
+Other phones registered at the same node & Node IDs and LAN addresses of the others. \\
+LAN peer or LAN observer & Bonjour name equal to the node ID; IP address; all notes
+exchanged (plain JSON), including who announces a note first; the list of public nodes
+the phone uses. \\
+Network observer between phone and node & IP addresses, timing and volume of TLS
+traffic. \\
+Chat partner & Message contents, send times set by the sender's clock, the display name
+sent on joining. \\
+\bottomrule
+\end{longtable}
+
+Each note exposes a 96-byte encrypted header, a ciphertext whose length is a Padm\'e
+bucket plus overhead, an address, parent hashes, a nonce and a timestamp taken from the
+sender's clock.
+
+\section{What stays in plain text on the device}
+
+The development report of the storage work recorded, and the code confirms, that the
+following remain unencrypted in \texttt{UserDefaults}: the display name, the node ID,
+the seed list and the node records including the pins. Everything else the app writes
+itself (\code{conversations.json} and \code{dag.json}) is sealed. In an earlier
+Simulator run (\textsc{Report}) the saved files began with the envelope marker and
+contained no message words, nicknames or field names.
+
+Deleting a conversation removes it from memory and rewrites the sealed file; its notes
+remain on the board of every peer (as ciphertext whose keys have been dropped), and
+older storage blocks are not explicitly erased.

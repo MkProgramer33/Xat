@@ -1,0 +1,43 @@
+\chapter{Glossary}
+\label{app:glossary}
+
+\begin{longtable}{@{}L{0.24}L{0.67}@{}}
+\toprule
+\textbf{Term} & \textbf{Meaning} \\
+\midrule
+\endhead
+AD & Associated data: authenticated but not encrypted input of an authenticated
+encryption. \\
+AEAD & Authenticated encryption with associated data. \\
+App Attest & Apple service by which a server can check that requests come from a genuine
+instance of an app. \\
+ATS & App Transport Security, the iOS policy for network connections. \\
+Bonjour, mDNS, DNS-SD & Zero-configuration discovery of services on the local link. \\
+DAG & Directed acyclic graph; here, notes referencing earlier notes by hash. \\
+Double Ratchet & Key-evolution protocol combining a symmetric-key ratchet and a
+Diffie--Hellman ratchet. \\
+dSYM & File with debugging symbols, kept outside the shipped app. \\
+E2EE & End-to-end encryption. \\
+Envelope encryption & Data encrypted with a fresh symmetric key that is derived or
+wrapped using a long-term key. \\
+Forward secrecy & Compromise of current keys does not reveal earlier messages. \\
+HKDF & HMAC-based key derivation function (RFC 5869). \\
+Invite & The 129-byte bootstrap secret of a conversation. \\
+Keychain & iOS store for small secrets. \\
+MK & Message key. \\
+Node & Public Python server storing and replicating notes. \\
+Note & One entry of the bulletin board. \\
+Padm\'e & Padding scheme that limits length leakage. \\
+PBB & Public bulletin board. \\
+Peer & Any holder of the board: node or phone. \\
+Pin & base64 SHA-256 of a node's SubjectPublicKeyInfo. \\
+Post-compromise security & Recovery of secrecy after a state compromise. \\
+PoW & Proof of work. \\
+Secure Enclave & Isolated security processor of Apple devices. \\
+SPKI & SubjectPublicKeyInfo, the DER structure of a certificate's public key. \\
+Tip & A note not yet referenced as a parent. \\
+TOFU & Trust on first use. \\
+TOE & Target of evaluation. \\
+X3DH, PQXDH & Signal's asynchronous key agreement protocols. \\
+\bottomrule
+\end{longtable}

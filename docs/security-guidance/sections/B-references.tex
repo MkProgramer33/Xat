@@ -1,0 +1,73 @@
+\chapter{References}
+\label{app:references}
+
+Online titles marked \emph{checked} were retrieved on 29 November 2026.
+
+\begin{enumerate}[label={[\arabic*]},leftmargin=1.1cm]
+\item Apple Developer Documentation, DeviceCheck. \emph{Establishing your app's
+  integrity}. \emph{Checked.}\\
+  \url{https://developer.apple.com/documentation/devicecheck/establishing-your-app-s-integrity}
+\item Apple Developer Documentation, DeviceCheck. \emph{Validating apps that connect to
+  your server}. \emph{Checked.}\\
+  \url{https://developer.apple.com/documentation/devicecheck/validating-apps-that-connect-to-your-server}
+\item Apple. \emph{Apple Platform Security} (guide), including the section on the Secure
+  Enclave. Located by web search; the page itself could not be retrieved (rate
+  limited).\\
+  \url{https://support.apple.com/guide/security/welcome/web}
+\item T. Perrin (editor), M. Marlinspike, R. Schmidt. \emph{The Double Ratchet
+  Algorithm}, Revision 4, 2025-11-04. Signal. \emph{Checked.}\\
+  \url{https://signal.org/docs/specifications/doubleratchet/}
+\item H. Krawczyk, P. Eronen. \emph{HMAC-based Extract-and-Expand Key Derivation
+  Function (HKDF)}. RFC 5869, 2010.\\
+  \url{https://www.rfc-editor.org/rfc/rfc5869}
+\item A. Langley, M. Hamburg, S. Turner. \emph{Elliptic Curves for Security}. RFC 7748,
+  2016.\\
+  \url{https://www.rfc-editor.org/rfc/rfc7748}
+\item H. Krawczyk, M. Bellare, R. Canetti. \emph{HMAC: Keyed-Hashing for Message
+  Authentication}. RFC 2104, 1997.
+\item C. Evans, C. Palmer, R. Sleevi. \emph{Public Key Pinning Extension for HTTP}.
+  RFC 7469, 2015.
+\item S. Josefsson. \emph{The Base16, Base32, and Base64 Data Encodings}. RFC 4648,
+  2006.
+\item M. Dworkin. \emph{Recommendation for Block Cipher Modes of Operation: Methods and
+  Techniques}. NIST SP 800-38A, 2001.\\
+  \url{https://csrc.nist.gov/pubs/sp/800/38/a/final}
+\item M. Dworkin. \emph{Recommendation for Block Cipher Modes of Operation:
+  Galois/Counter Mode (GCM) and GMAC}. NIST SP 800-38D, 2007.\\
+  \url{https://csrc.nist.gov/pubs/sp/800/38/d/final}
+\item NIST. SP 800-56A (pair-wise key establishment), SP 800-186 (elliptic-curve domain
+  parameters), FIPS 180-4 (SHA), FIPS 186-5 (digital signatures), FIPS 197 (AES),
+  FIPS 198-1 (HMAC).
+\item K. Nikitin, L. Barman, W. Lueks, M. Underwood, J.-P. Hubaux, B. Ford.
+  \emph{Reducing Metadata Leakage from Encrypted Files and Communication with PURBs}.
+  Proceedings on Privacy Enhancing Technologies 2019(4), 6--33.
+  DOI 10.2478/popets-2019-0056. Introduces Padm\'e. \emph{Checked} (search result).
+\item OWASP. \emph{Mobile Application Security Verification Standard} (MASVS), version
+  2.1.0, 2024. Latest release at the document date, \emph{checked}.\\
+  \url{https://mas.owasp.org/MASVS/}
+\item L. Vaillant. \emph{Monocypher}, releases and change log. \emph{Checked.}\\
+  \url{https://monocypher.org/}
+\end{enumerate}
+
+\section*{Relation to OWASP MASVS}
+
+An informal orientation, \textbf{not an assessment} against the individual MASVS
+controls.
+
+\begin{longtable}{@{}L{0.24}L{0.67}@{}}
+\toprule
+\textbf{Control group} & \textbf{Relevant parts of this document} \\
+\midrule
+\endhead
+MASVS-STORAGE & Chapter~\ref{ch:data}, Section~\ref{sec:m-storage}; gaps \wref{11},
+\wref{12} \\
+MASVS-CRYPTO & Chapter~\ref{ch:crypto}; gaps \wref{01}, \wref{16} \\
+MASVS-AUTH & No user authentication or application lock \\
+MASVS-NETWORK & Section~\ref{sec:m-pinning}; gaps \wref{04}, \wref{06} \\
+MASVS-PLATFORM & Pasteboard, screenshots, permissions; gap \wref{11} \\
+MASVS-CODE & Input validation, dependencies; gap \wref{17} \\
+MASVS-RESILIENCE & Sections~\ref{sec:m-integrity}--\ref{sec:m-hardening}; gaps
+\wref{14}, \wref{15} \\
+MASVS-PRIVACY & Metadata exposure; gap \wref{05} \\
+\bottomrule
+\end{longtable}

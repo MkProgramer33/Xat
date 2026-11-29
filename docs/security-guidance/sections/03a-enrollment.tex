@@ -1,0 +1,131 @@
+\section{Enrollment}
+\label{sec:enrollment}
+
+There is no user registration. ``Enrollment'' is the set of things that happen between
+installation and the first synchronisation: an installation identifier is created, a
+seed list is chosen, node keys are pinned and, at the first write, a hardware-backed
+storage key is generated.
+
+\subsection{Step by step}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+\node[actor] (a) at (0,0) {App};
+\node[actor] (k) at (4.2,0) {Keychain / Enclave};
+\node[actor] (n) at (11.2,0) {Seed node};
+\foreach \x in {0,4.2,11.2} \draw[lifeline] (\x,-0.45) -- (\x,-10.4);
+\node[act] at (0,-1.0) {run integrity checks\\load preferences and files};
+\node[act] at (0,-2.2) {create node ID (UUID)\\if absent; default seed};
+\node[act] at (0,-3.4) {start Bonjour\\and node loop};
+\draw[msg] (0,-4.5) -- node[lbl,above] {TLS (session 1, no pin yet): GET /identity} (11.2,-4.5);
+\draw[msg] (11.2,-5.4) -- node[lbl,above] {addr, node\_id, pin\_sha256} (0,-5.4);
+\node[act] at (0,-6.3) {advertised pin equals\\presented key? store pin};
+\draw[msg] (0,-7.3) -- node[lbl,above] {TLS (session 2, pinned): POST /register} (11.2,-7.3);
+\draw[msg] (11.2,-8.1) -- node[lbl,above] {peer list (nodes with pins, phones)} (0,-8.1);
+\draw[msg] (0,-9.2) -- node[lbl,above] {first save: create key} (4.2,-9.2);
+\draw[msg] (4.2,-9.9) -- node[lbl,above] {key blob, public key} (0,-9.9);
+\end{tikzpicture}
+\caption{First launch with an unpinned seed (trust on first use). The storage key is
+created whenever the first file is saved, which may be before or after the first node
+contact.}
+\label{fig:enrol}
+\end{figure}
+
+\begin{enumerate}
+\item \textbf{Installation.} The bundle declares why it uses the camera, Face ID and the
+  local network, the Bonjour service \code{_xat._tcp}, the App Transport Security
+  exception \code{NSAllowsLocalNetworking}, and three URL schemes queried by the
+  jailbreak heuristics.
+\item \textbf{Launch order} (\code{AppModel.init}). The integrity checks run first; the
+  storage layer is then told to obey the security policy; only then are the chat store
+  and peer manager created, which load saved data.
+\item \textbf{Installation identifier.} If \texttt{UserDefaults} has no \code{nodeID},
+  a random UUID is generated (Foundation \code{UUID()}), lower-cased and stored. It
+  persists until the app is removed or its preferences are cleared.
+\item \textbf{Seeds.} The list in \code{seedNodes} is used; if absent, the built-in
+  default \code{https://localhost:18000}. This development value is also compiled into
+  Release builds (\wref{15}). A single node address saved by an earlier version is
+  migrated into the list. Only \texttt{https} addresses without path, credentials,
+  query or fragment are accepted.
+\item \textbf{Networking starts} when the scene becomes active: the app advertises and
+  browses on the local network and contacts every due node.
+\item \textbf{Key pinning} (below) happens before anything else is sent to a node.
+\item \textbf{Registration.} At most every 30~s per node the app posts
+  \texttt{\{addr, kind: "phone", node\_id\}}, where \texttt{addr} is its LAN
+  \texttt{ip:port} or \texttt{"none"}, and merges the returned peer list.
+\item \textbf{Storage key.} The first time a file must be \emph{written}, the app
+  generates a P-256 key-agreement key in the Secure Enclave and saves its opaque
+  \code{dataRepresentation} in the Keychain
+  (Section~\ref{sec:m-storage}). Reading never creates a key.
+\end{enumerate}
+
+\subsection{Node identity (server side)}
+
+On first start a node generates an EC P-256 key and a self-signed certificate (common
+name \texttt{xat-node}, subject alternative names \texttt{localhost} and
+\texttt{127.0.0.1}, validity 3650 days) in
+\code{E2EE/dag/.node_identity/<port>/}. The private key file is created with mode
+\texttt{0600} and is not passphrase-encrypted. Both files are reused on later starts.
+If only one file exists, either cannot be parsed, or the two do not match, the node
+refuses to start instead of silently creating a new identity. The node prints its pin
+at start-up.
+
+\subsection{Public-key pinning and trust on first use}
+
+A pin is $\mathrm{base64}(\mathrm{SHA\text{-}256}(\mathrm{SubjectPublicKeyInfo}))$ of the
+key in the node's leaf certificate (the HPKP \texttt{pin-sha256} format). The app
+rebuilds the DER SubjectPublicKeyInfo for EC P-256 and RSA keys; other key types are
+refused.
+
+\begin{longtable}{@{}L{0.20}L{0.43}L{0.28}@{}}
+\toprule
+\textbf{Source of the pin} & \textbf{Rule in the code} & \textbf{Strength} \\
+\midrule
+\endhead
+Typed with the seed & Enforced from the first connection. May replace a pin that was
+never verified, not a verified one. & As good as the channel the pin came through. \\
+Learned from another node's \code{/register} answer & Only for a learned node (never a
+seed) that has no pin yet; verified at the first connection. & As good as the
+advertising node. \\
+First contact (TOFU) & The app opens a connection that accepts the first key shown and
+holds to it, requests only \code{/identity}, and stores the pin if the advertised value
+equals the presented key. & None against an attacker present at that moment. \\
+\bottomrule
+\end{longtable}
+
+The \code{/identity} comparison is a consistency check, not authentication: an
+interceptor answers \code{/identity} with its own pin. Once a pin exists,
+\code{NodeTrustDelegate} accepts the connection only if the presented key matches; it
+never falls back to system certificate validation. On mismatch the handshake is
+cancelled, the node is marked (persistently) and shown in red, nothing is sent to it,
+and the pin is never replaced automatically. The app keeps retrying and clears the
+warning if the right key returns. Removing the node removes its pin. At most 64 learned
+nodes are kept; those with a verified pin are evicted last.
+
+\subsection{Why it is secure}
+
+\begin{itemize}
+\item No identity data exists to be stolen from a server: nothing personal is
+  registered.
+\item After a correct first pin, an interceptor with any other key (even one with a
+  publicly trusted certificate) is refused before the request is sent.
+\item The storage private key is generated inside the enclave and its Keychain blob is
+  marked \code{WhenUnlockedThisDeviceOnly}.
+\end{itemize}
+
+\subsection{Limitations}
+
+\begin{itemize}
+\item Trust on first use cannot detect an attacker present at the first contact, and a
+  malicious node can plant a wrong pin on a learned node not yet contacted (\wref{04}).
+\item Pins and the node list are in \texttt{UserDefaults}, unprotected against anyone
+  who can modify app files; if the saved list became undecodable, pins would be taken
+  on first use again (\wref{12}).
+\item There is no key rotation, revocation or expiry handling for pins. A node that
+  changes key must be removed by hand on every phone.
+\item The installation identifier is persistent and visible to nodes and on the local
+  network (\wref{05}).
+\item The user is not authenticated to the app: anyone holding the unlocked phone can
+  open it.
+\end{itemize}

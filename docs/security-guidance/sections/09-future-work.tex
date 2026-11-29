@@ -1,0 +1,70 @@
+\chapter{Future work}
+\label{ch:future}
+
+Derived from the limitations above. Priority is a recommendation: 1 before any use
+with real conversations, 2 before a public deployment, 3 later.
+
+\begin{longtable}{@{}L{0.07}L{0.24}L{0.48}L{0.11}@{}}
+\toprule
+\textbf{Prio.} & \textbf{Item} & \textbf{Content} & \textbf{Addresses} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Prio.} & \textbf{Item} & \textbf{Content} & \textbf{Addresses} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+1 & Bind the address to the message & Put the note address in the associated data (C and
+Python, new protocol version); add a relocation test. & \wref{01} \\
+1 & Identity keys and X3DH or PQXDH & Long-term identity keys, signed prekeys, safety
+numbers to compare. Invites then carry public data or short-lived secrets. & \wref{02}
+\\
+1 & Invite lifecycle & Expiry, single use, confirmation by the inviter, honest status
+(``waiting for confirmation'' until a reply arrives), pasteboard expiry and local-only
+flag. & \wref{03}, \wref{11} \\
+2 & Out-of-band pin distribution & Pins in a shipped seed list, QR codes or signed peer
+records; key rotation with backup pins; no trust on first use in production. &
+\wref{04} \\
+2 & Release seed list & Replace the development seed \texttt{localhost:18000}, still
+compiled into Release, with a reviewed, pinned list. & \wref{15} \\
+2 & LAN transport security & TLS or a Noise handshake between phones; do not use a
+persistent identifier as the Bonjour name. & \wref{05}, \wref{06} \\
+2 & Node hardening & Production server and TLS stack, authentication and rate limits,
+remove debug endpoints, do not publish phone records, restrict outbound destinations,
+persist the board. & \wref{09}, \wref{17} \\
+2 & Node-to-node pin verification & Enforce the pin on the connection that carries the
+data, on every connection. & \wref{10} \\
+2 & App Attest & Implement the verifier and entitlement, gate every write and read path
+including \texttt{/addnote}, start in observe mode. & \wref{14} \\
+2 & Physical and jailbroken device testing & Secure Enclave, user-presence gate,
+local-network prompt, camera pairing, file protection, jailbreak heuristics,
+interception proxy, public host names under App Transport Security, iOS 18. &
+Evidence gaps \\
+2 & Rollback protection & A monotonic counter or state hash in the Keychain; delete the
+set-aside plaintext board. & \wref{13} \\
+2 & Encrypt preferences & Move pins, node list, node ID and display name into sealed
+storage. & \wref{12} \\
+2 & Interface and memory hygiene & App-switcher cover, no keyboard learning, optional
+app lock; wipe the stack copy in decryption; minimise Swift copies. & \wref{11},
+\wref{16} \\
+3 & DAG pruning and scalability study & Measure growth, mining and scan cost; remove the
+100\,000 inventory limit by incremental or leaf-based reconciliation; pagination and
+response limits; adaptive proof of work. & \wref{07} \\
+3 & Bounded board with local history & Keep the message history in the encrypted local
+store (it already is) while each peer's DAG retains only the last $N$ notes, with a
+policy for offline contacts so that the address chain is not broken. & \wref{07} \\
+3 & Metadata minimisation & The app already downloads the whole board, which hides read
+interest; keep that property when moving to leaf-based or partial download; decouple
+uploads from the author (delays, relaying, mix or onion transport); rotate node IDs;
+stop sharing LAN addresses. & \wref{05} \\
+3 & NAT hole punching & Direct phone-to-phone paths over the internet. & O6 \\
+3 & Push and background delivery & Notification design that does not expose
+recipients. & O6 \\
+3 & Authenticated delivery receipts & Encrypted acknowledgements from the contact. &
+\wref{08} \\
+3 & Commercial obfuscation & Symbol, string and control-flow protection and runtime
+self-protection. & \wref{14}, \wref{15} \\
+3 & Assurance & Fuzzing of parsers and ratchet, external review, dependency pinning and
+bill of materials. & \wref{17} \\
+\end{longtable}
