@@ -10,11 +10,20 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>The camera is used to scan a contact's invite QR code.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Face ID can protect the key that encrypts your saved chats.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Used to exchange encrypted messages directly with phones, and to reach message nodes, on your local network.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_xat._tcp</string>
+	</array>
+	<!-- Queried by the jailbreak heuristics (Security/IntegrityChecks.swift). -->
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>cydia</string>
+		<string>sileo</string>
+		<string>zbra</string>
 	</array>
 </dict>
 </plist>

@@ -17,7 +17,10 @@ struct xatApp: App {
             ChatListView()
                 .environment(model.store)
                 .environment(model.peers)
-                .onChange(of: scenePhase, initial: true) { _, phase in
+                .integrityWarning(SecurityPolicy.shared)
+                .onChange(of: scenePhase, initial: true) { old, phase in
+                    // Launch is covered by AppModel.init; this re-checks on foregrounding.
+                    if phase == .active, old != .active { SecurityPolicy.shared.evaluate() }
                     switch phase {
                     case .active: model.activate()
                     case .background: model.deactivate()
@@ -35,6 +38,8 @@ final class AppModel {
     private let dag = DagStore.applicationSupport
 
     init() {
+        // First, so that the checks have run before saved data is loaded.
+        SecurityPolicy.shared.evaluate()
         store = ChatStore(dag: dag)
         peers = PeerManager(dag: dag)
     }
