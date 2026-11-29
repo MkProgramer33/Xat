@@ -99,6 +99,20 @@ final class ChatStore {
         receiveTask = nil
     }
 
+    /// Drops every decrypted chat and session from memory, writing nothing. Used when
+    /// `SecurityPolicy` restricts access: the locked store then refuses to load them
+    /// again. Everything was saved when it changed.
+    func lock() {
+        deactivate()
+        sendTasks.values.forEach { $0.cancel() }
+        sendTasks = [:]
+        sessions = [:]
+        seenHashes = [:]
+        conversations = []
+        storageError = nil
+        loadError = Self.unreadable(SecureStoreError.restricted)
+    }
+
     // MARK: - Conversations
 
     func conversation(_ id: Conversation.ID) -> Conversation? {
@@ -395,7 +409,7 @@ final class ChatStore {
             conversations = try file.load()
             loadError = nil
         } catch {
-            loadError = "Saved chats can't be read: \(error.localizedDescription)"
+            loadError = Self.unreadable(error)
             return
         }
         // Whatever failed before (including sends of earlier versions, which posted to one
@@ -412,6 +426,10 @@ final class ChatStore {
                 log.error("Couldn't restore a session: \(String(describing: error), privacy: .public)")
             }
         }
+    }
+
+    private static func unreadable(_ error: Error) -> String {
+        "Saved chats can't be read: \(error.localizedDescription)"
     }
 
     private func save() throws {

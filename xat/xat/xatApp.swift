@@ -40,8 +40,19 @@ final class AppModel {
     init() {
         // First, so that the checks have run before saved data is loaded.
         SecurityPolicy.shared.evaluate()
+        // Strict mode only: a hostile device unlocks nothing.
+        SecureStore.shared.obey(SecurityPolicy.shared)
         store = ChatStore(dag: dag)
         peers = PeerManager(dag: dag)
+        Self.dropDecryptedState(onRestrictionBy: SecurityPolicy.shared, chats: store, board: dag)
+    }
+
+    /// If access is restricted, now or later, empties what was already loaded.
+    static func dropDecryptedState(onRestrictionBy policy: SecurityPolicy, chats: ChatStore, board: DagStore) {
+        policy.onRestriction { [weak chats, weak board] _ in
+            chats?.lock()
+            Task { await board?.lock() }
+        }
     }
 
     func activate() {

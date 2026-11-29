@@ -29,11 +29,15 @@ nonisolated enum DagEvent: Equatable, Sendable {
 
 /// This phone's copy of the bulletin-board DAG: the C core (`e2ee_dag.h`), which is not
 /// thread-safe, behind an actor, saved to disk shortly after it changes.
+///
+/// The saved file is encrypted by `SecureStore`: its notes are ciphertext already, but
+/// their addresses show which chats this phone reads and writes.
 actor DagStore {
     /// Leading zeros of a valid note hash; must match the Python nodes.
     static let difficulty: UInt32 = 3
 
     private let directory: URL?
+    private let secureStore: SecureStore
     private let difficulty: UInt32
     private let saveDelay: Duration
     private var handle: DagHandle?
@@ -48,8 +52,12 @@ actor DagStore {
     private let log = Logger(subsystem: "kalokagathia.xat", category: "dag")
 
     /// `directory == nil` keeps the board in memory only.
-    init(directory: URL?, difficulty: UInt32 = DagStore.difficulty, saveDelay: Duration = .seconds(1)) {
+    init(
+        directory: URL?, difficulty: UInt32 = DagStore.difficulty, saveDelay: Duration = .seconds(1),
+        secureStore: SecureStore = .shared
+    ) {
         self.directory = directory
+        self.secureStore = secureStore
         self.difficulty = difficulty
         self.saveDelay = saveDelay
     }
@@ -148,6 +156,21 @@ actor DagStore {
         publish(.inserted(hashes, origin: origin))
     }
 
+    // MARK: - Locking
+
+    /// Drops the board from memory without saving it (its notes can be synced again, and
+    /// `ChatStore` keeps the ones no peer has). Used when `SecurityPolicy` restricts
+    /// access; the locked `SecureStore` then refuses to load it again.
+    func lock() {
+        saveTask?.cancel()
+        saveTask = nil
+        isDirty = false
+        handle = nil
+        order = []
+        known = []
+        held = []
+    }
+
     // MARK: - Reading
 
     func inventory() throws -> [String] {
@@ -209,24 +232,30 @@ actor DagStore {
     // MARK: - Persistence
 
     /// The C board, loaded on first use. Throws, and writes nothing, while a saved board
-    /// exists but can't be read (protected data before the first unlock).
+    /// exists but can't be read (protected data or the key before the first unlock).
     private func core() throws -> OpaquePointer {
+        // Not even an empty in-memory board once access is restricted.
+        guard !secureStore.isRestricted else { throw SecureStoreError.restricted }
         if let handle { return handle.pointer }
         var dag: OpaquePointer?
-        if let fileURL, FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)) {
-            var data = try Data(contentsOf: fileURL)
-            data.append(0)
-            let code = data.withUnsafeBytes {
-                e2ee_dag_deserialize($0.bindMemory(to: CChar.self).baseAddress, difficulty, &dag)
-            }
-            if code == E2EE_ERR_FORMAT.rawValue || code == E2EE_ERR_AUTH.rawValue {
-                // The board is public data that peers hold too: keep the file aside and resync.
-                log.error("The saved board is corrupt; starting an empty one")
-                let aside = fileURL.appendingPathExtension("corrupt")
-                try? FileManager.default.removeItem(at: aside)
-                try FileManager.default.moveItem(at: fileURL, to: aside)
-            } else {
-                try check(code)
+        var legacy: Data?
+        if let fileURL {
+            do {
+                if let saved = try secureStore.read(fileURL, as: .board) {
+                    var data = saved.data
+                    data.append(0)
+                    let code = data.withUnsafeBytes {
+                        e2ee_dag_deserialize($0.bindMemory(to: CChar.self).baseAddress, difficulty, &dag)
+                    }
+                    if code == E2EE_ERR_FORMAT.rawValue || code == E2EE_ERR_AUTH.rawValue {
+                        try moveAside(fileURL, because: "it is corrupt")
+                    } else {
+                        try check(code)
+                        if saved.isLegacyPlaintext { legacy = saved.data }
+                    }
+                }
+            } catch let error as SecureStoreError where error.isPermanent {
+                try moveAside(fileURL, because: error.localizedDescription)
             }
         }
         if dag == nil { try check(e2ee_dag_create(difficulty, &dag)) }
@@ -235,7 +264,30 @@ actor DagStore {
         order = try inventory(of: dag)
         known = Set(order)
         handle = loaded
+        if let legacy, let fileURL { migrate(legacy, at: fileURL) }
         return dag
+    }
+
+    /// The board is public data that peers hold too: keep an unusable file aside and resync.
+    private func moveAside(_ fileURL: URL, because reason: String) throws {
+        log.error("Starting an empty board, the saved one can't be used: \(reason, privacy: .public)")
+        let aside = fileURL.appendingPathExtension("corrupt")
+        try? FileManager.default.removeItem(at: aside)
+        try FileManager.default.moveItem(at: fileURL, to: aside)
+    }
+
+    /// Encrypts, at once, the plain file of an earlier version.
+    private func migrate(_ plaintext: Data, at fileURL: URL) {
+        do {
+            try secureStore.write(plaintext, to: fileURL, as: .board)
+            // An earlier version may have left a plain copy of a corrupt board too.
+            try secureStore.destroyPlaintext(at: fileURL.appendingPathExtension("corrupt"))
+            log.notice("Encrypted the saved board")
+        } catch {
+            log.error("Couldn't encrypt the saved board: \(error.localizedDescription, privacy: .public)")
+            isDirty = true
+            scheduleSave()
+        }
     }
 
     private func scheduleSave() {
@@ -252,19 +304,13 @@ actor DagStore {
     func flush() {
         saveTask?.cancel()
         saveTask = nil
-        guard isDirty, let directory, let fileURL, let handle else { return }
+        guard isDirty, let fileURL, let handle else { return }
         do {
             var out: UnsafeMutablePointer<CChar>?
             defer { e2ee_string_free(out) }
             try check(e2ee_dag_serialize(handle.pointer, &out))
             guard let out else { return }
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            var folder = directory
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try folder.setResourceValues(values)
-            try Data(bytes: out, count: strlen(out))
-                .write(to: fileURL, options: [.atomic, .completeFileProtection])
+            try secureStore.write(Data(bytes: out, count: strlen(out)), to: fileURL, as: .board)
             isDirty = false
         } catch {
             // Stays dirty: the next change or flush tries again.
