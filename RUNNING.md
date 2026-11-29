@@ -62,10 +62,59 @@ node **advertises** to other nodes and to phones, so it must be reachable by the
 default is `localhost:<port>`, which only works on the same Mac.
 
 Check a node with `curl -k https://localhost:18000/getnotesjson` and
-`curl -k https://localhost:18000/peers`. The certificate is self-signed and regenerated
-at every start. The board is kept in memory: a restarted node is empty until other nodes
-or phones give the notes back. See `E2EE/dag/README.md` for the API.
-`./run_node.sh --http` is for `curl` debugging only: the app accepts `https` URLs only.
+`curl -k https://localhost:18000/peers`. The certificate is self-signed; its key is created
+on the first start and reused (see [Node pins](#node-pins)). The board is kept in memory: a
+restarted node is empty until other nodes or phones give the notes back. See
+`E2EE/dag/README.md` for the API. `./run_node.sh --http` is for `curl` debugging only: the
+app accepts `https` URLs only.
+
+### Node pins
+
+The app holds every node to one TLS key, identified by its **pin**:
+`base64(SHA-256(SubjectPublicKeyInfo))`, 44 characters. A node prints it at startup:
+
+```
+Node identity: cert /…/E2EE/dag/.node_identity/18000/cert.pem
+Node pin_sha256: 0g6VvQGraCXnmKW+sJKJM73NueRsoWvb5HkqWNaak4k=      <- yours will differ
+Serving on https://0.0.0.0:18000 as localhost:18000
+```
+
+To read it again later:
+
+```sh
+curl -ks https://localhost:18000/identity          # only as trustworthy as the network path
+openssl x509 -in E2EE/dag/.node_identity/18000/cert.pem -pubkey -noout \
+  | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64
+```
+
+**Pasting it with a seed.** Copy the value after `pin_sha256:` from the node's own terminal
+(or send it over another channel you trust). In the app: **Settings** → **Network & peers**
+→ **Add a seed**: enter `https://host:port`, paste the value into **Pin (optional)** and tap
+**Add seed node**. On a simulator, `printf '%s' '<pin>' | xcrun simctl pbcopy booted` puts it
+on the pasteboard. The default seed is already listed: to pin it by hand, add its address
+again with the pin before the app has reached it, or swipe it away first and add it again.
+
+Where a pin comes from, and what each row on that screen shows:
+
+| Source | When | Shown as |
+|---|---|---|
+| Typed with the seed | enforced from the first connection | *entered by you* |
+| Another node's `/register` | learned nodes only (never seeds) with no pin yet; checked on first connection | *from a peer* |
+| Trust on first use | no pin: the app asks `/identity`, checks it is the key presented, stores it | *from first contact* |
+
+- **TOFU pending**: not yet verified on a connection. **Pinned**: the node has presented
+  that key.
+- **Pin mismatch** (red): the node presented another key. The app sends it nothing and never
+  replaces the pin by itself, whatever other nodes advertise. It keeps retrying, so the
+  warning clears if the right key comes back. If the key change is legitimate, tap **Remove
+  node and pin** (or swipe the row). A seed then has to be added again. A learned node
+  reappears when a peer next mentions it, with that peer's pin or by first use.
+- A pin typed wrongly, or learned but never verified, can be corrected by adding the seed
+  again with the right pin. A verified pin cannot: remove the node first.
+- Removing a seed, including with **Use only the default**, removes its pin.
+- A node keeps its key in `E2EE/dag/.node_identity/<port>/` (or `--identity-dir`). Back it
+  up: deleting it, or moving the node to another port without it, changes the pin and every
+  phone that knew the node will refuse it.
 
 ### Nodes on internet servers
 
@@ -81,9 +130,9 @@ address). Every node needs its own correct `--public-addr`. Put two or more of t
 the app's seed list so that a first launch doesn't depend on one server.
 
 **Not yet tested on the internet.** The node can only generate a self-signed certificate.
-The app accepts it in development mode, but iOS App Transport Security may reject a
-self-signed certificate on a public host name. A real deployment probably needs the node
-to accept a certificate file (not implemented) and the app to pin it.
+The app accepts it if it matches the node's pin, but iOS App Transport Security may still
+reject a self-signed certificate on a public host name; that has not been tried. Give each
+seed its pin when adding it, so that the first contact is not taken on trust.
 
 ## 2. Run the app on two simulators
 
@@ -127,8 +176,9 @@ The invite contains the session's initial secrets in the clear. Anyone who sees 
 read the conversation or join in B's place. Use each invite once.
 
 **Settings → Network & peers** shows the seeds (add them, swipe to remove), the learned
-nodes with their last success and failure count (swipe to forget), the phones connected
-over the LAN and how they were found, and this phone's node ID and LAN address.
+nodes with their last success and failure count (swipe to forget), each node's pin and its
+state (see [Node pins](#node-pins)), the phones connected over the LAN and how they were
+found, and this phone's node ID and LAN address.
 
 ## 4. Run on a real iPhone
 
@@ -145,7 +195,8 @@ over the LAN and how they were found, and this phone's node ID and LAN address.
    it as the run destination and press Run. With a free account, also trust the
    developer profile under Settings → General → VPN & Device Management.
 5. In the app: **Settings** (gear) → **Network & peers** → add
-   `https://192.168.1.20:18000` and remove the `localhost` seed. Allow **local network**
+   `https://192.168.1.20:18000` with the node's [pin](#node-pins), and remove the
+   `localhost` seed. Allow **local network**
    access when iOS asks (if you declined: Settings → Privacy & Security → Local Network).
 
 Phones don't need the same node: any nodes of the same network will do. Some guest and
@@ -214,15 +265,22 @@ on the board automatically.
 ## Known limitations
 
 **Transport and nodes (development only)**
-- The app accepts **any certificate** from every node it talks to, seeds and learned
-  (`NodeTrustDelegate`, one per node host). An active attacker can impersonate a node,
-  see addresses and traffic timing, and drop notes or claim to hold them. Message
-  contents stay end-to-end encrypted. TODO: key pinning, which needs nodes with stable
-  certificates.
+- Node keys are [pinned](#node-pins), but a pin taken on **first use** is only as good as
+  that first connection: an attacker already in the middle then gets their own key pinned.
+  A pin learned from a peer is only as good as that peer, and a malicious node can also
+  advertise a wrong pin for a learned node the app has not reached yet, which then shows a mismatch
+  until removed (and again if the same peer teaches it again). Only pins typed in from a
+  trusted channel avoid this. Such an attacker sees addresses and traffic timing and can
+  drop notes or claim to hold them; message contents stay end-to-end encrypted.
+- Pins are kept in `UserDefaults` with the node list, not protected against someone who can
+  modify the app's files. A node whose key changes legitimately has to be removed by hand
+  on every phone; there is no key rotation or revocation.
+- The LAN link between phones is **not** covered by pinning: it is plain, unauthenticated
+  TCP. Phones accept node addresses from it, never pins.
 - Nodes and LAN peers are unauthenticated. Anyone can post notes (paying a small proof of
   work: 3 hex zeros), register fake peers, or advertise nodes that the app will then
   contact (loopback addresses from remote sources are ignored; at most 64 learned nodes
-  are kept, and ones that worked are dropped last). A hostile LAN device can disturb or
+  are kept, and pinned ones and ones that worked are dropped last). A hostile LAN device can disturb or
   occupy the LAN connections.
 - The check mark means *a peer says it has the note*, not that the contact received it.
 - Nodes are in-memory processes without rate limits. If every node and phone holding a

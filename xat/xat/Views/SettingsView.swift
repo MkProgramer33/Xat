@@ -16,7 +16,16 @@ struct SettingsView: View {
                         LabeledContent("Network & peers", value: NetworkSummary.text(peers))
                     }
                 } footer: {
-                    Text("Messages travel through public nodes and directly between phones on the same network.")
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !peers.mismatchedNodes.isEmpty {
+                            Label(
+                                "Pin mismatch: \(peers.mismatchedNodes.map(\.hostPort).joined(separator: ", ")). See Network & peers.",
+                                systemImage: "exclamationmark.triangle.fill"
+                            )
+                            .foregroundStyle(.red)
+                        }
+                        Text("Messages travel through public nodes and directly between phones on the same network.")
+                    }
                 }
                 Section {
                     TextField("Optional", text: $displayName)

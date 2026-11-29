@@ -22,7 +22,8 @@ final class PeerManager {
 
     @ObservationIgnored private let dag: DagStore
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private let makeTransport: (URL) -> any NodeTransport
+    /// Builds a connection to a node that accepts only the given pin (nil: first contact).
+    @ObservationIgnored private let makeTransport: (URL, String?) -> any NodeTransport
     @ObservationIgnored private let lanService: LANService?
     @ObservationIgnored private var transports: [String: any NodeTransport] = [:]
     @ObservationIgnored private var syncStates: [String: NodeSync.State] = [:]
@@ -32,15 +33,24 @@ final class PeerManager {
     @ObservationIgnored private var lanControl: Task<Void, Never>?
     @ObservationIgnored private let log = Logger(subsystem: "kalokagathia.xat", category: "peers")
 
+    /// Tests replace the network with `makeTransport`, or with `makePinnedTransport` if the
+    /// double needs to see the pin.
     init(
         dag: DagStore,
         defaults: UserDefaults = .standard,
         enableLAN: Bool = true,
-        makeTransport: @escaping (URL) -> any NodeTransport = { NodeClient(baseURL: $0) }
+        makeTransport: ((URL) -> any NodeTransport)? = nil,
+        makePinnedTransport: ((URL, String?) -> any NodeTransport)? = nil
     ) {
         self.dag = dag
         self.defaults = defaults
-        self.makeTransport = makeTransport
+        if let makePinnedTransport {
+            self.makeTransport = makePinnedTransport
+        } else if let makeTransport {
+            self.makeTransport = { url, _ in makeTransport(url) }
+        } else {
+            self.makeTransport = { NodeClient(baseURL: $0, pin: $1) }
+        }
 
         let nodeID: String
         if let saved = defaults.string(forKey: Self.nodeIDKey) {
@@ -72,6 +82,7 @@ final class PeerManager {
 
     var seeds: [NodeRecord] { directory.sorted.filter(\.isSeed) }
     var reachableNodes: Int { directory.records.values.count(where: \.isReachable) }
+    var mismatchedNodes: [NodeRecord] { directory.sorted.filter { $0.pinStatus == .mismatch } }
 
     // MARK: - Lifecycle
 
@@ -114,15 +125,15 @@ final class PeerManager {
     /// Registers if it is time to, then synchronises.
     private func contact(_ id: String) async {
         guard let record = directory.records[id] else { return }
-        let transport = transports[id] ?? makeTransport(record.url)
-        transports[id] = transport
         do {
+            let transport = try await pinnedTransport(for: record)
             var registered = false
             if record.lastRegistration.map({ Date().timeIntervalSince($0) >= Self.registerInterval }) ?? true {
                 let list = try await transport.register(
                     Registration(addr: lan.address ?? "none", node_id: nodeID)
                 )
                 try Task.checkCancellation()
+                directory.confirmPin(id, at: Date())
                 learn(list.peers, from: record.url)
                 registered = true
             }
@@ -143,21 +154,60 @@ final class PeerManager {
             }
         } catch {
             guard !Task.isCancelled, directory.records[id] != nil else { return }
-            if record.failures == 0 {
-                log.info("Node \(record.hostPort, privacy: .public) unreachable: \(error.localizedDescription, privacy: .public)")
-            }
             syncStates[id] = nil
             transports[id] = nil
-            directory.failed(id, error: error.localizedDescription, at: Date())
+            if case NodeError.pinMismatch(let presented) = error {
+                if record.rejectedPin == nil {
+                    log.error("Node \(record.hostPort, privacy: .public) refused: pin mismatch, presented \(presented ?? NodeRecord.unsupportedKey, privacy: .public)")
+                }
+                directory.pinMismatch(id, presented: presented, at: Date())
+                saveNodes()
+            } else {
+                if record.failures == 0 {
+                    log.info("Node \(record.hostPort, privacy: .public) unreachable: \(error.localizedDescription, privacy: .public)")
+                }
+                directory.failed(id, error: error.localizedDescription, at: Date())
+            }
         }
+    }
+
+    /// The node's connection, held to its pin. A node without one is first pinned (TOFU),
+    /// over a separate connection that is used for nothing but `/identity`.
+    private func pinnedTransport(for record: NodeRecord) async throws -> any NodeTransport {
+        let id = record.id
+        if record.pin == nil, transports[id] == nil {
+            let pin = try await makeTransport(record.url, nil).firstContactPin()
+            try Task.checkCancellation()
+            if let pin {
+                guard directory.trustOnFirstUse(pin, for: id, at: Date()) else {
+                    throw NodeError.pinMismatch(presented: pin)
+                }
+                // At once: a pin lost with the process would be trusted anew.
+                saveNodes()
+                log.info("Node \(record.hostPort, privacy: .public) pinned on first contact: \(pin, privacy: .public)")
+            }
+        }
+        if let transport = transports[id] { return transport }
+        let transport = makeTransport(record.url, directory.records[id]?.pin)
+        transports[id] = transport
+        return transport
     }
 
     /// Merges a node's peer list: nodes to sync with, phones to try on the LAN.
     private func learn(_ peers: [PeerInfo], from source: URL) {
-        if directory.learn(peers.filter { $0.kind == "node" }.map(\.addr), from: source) {
-            saveNodes()
-            shareNodes()
+        let nodes = peers.filter { $0.kind == "node" }
+        let added = directory.learn(nodes.map(\.addr), from: source)
+        var pinned = false
+        for node in nodes {
+            guard let pin = node.pin_sha256,
+                  let id = directory.learnPin(pin, for: node.addr, from: source)
+            else { continue }
+            // A connection opened without the pin must not be used any more.
+            drop(id)
+            pinned = true
         }
+        if added || pinned { saveNodes() }
+        if added { shareNodes() }
         var phones: [String: String] = [:]
         for peer in peers where peer.kind == "phone" && peer.node_id != nodeID && peer.addr != "none" {
             phones[peer.node_id] = peer.addr
@@ -169,9 +219,21 @@ final class PeerManager {
 
     // MARK: - Settings
 
-    func addSeed(_ text: String) throws {
+    /// Adds a seed, with the pin of its key if the user has it (blank: pinned on first
+    /// contact). Throws, changing nothing, if either is invalid or the pin contradicts a
+    /// verified one.
+    func addSeed(_ text: String, pin: String = "") throws {
         guard let url = NodeAddress.parse(text) else { throw NodeError.invalidURL }
-        setSeeds(seeds.map(\.url) + [url])
+        let id = url.absoluteString
+        var pinned = directory
+        pinned.setSeeds(seeds.map(\.url) + [url])
+        var changed = false
+        if !pin.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            changed = try pinned.setUserPin(pin, for: id)
+        }
+        directory = pinned
+        if changed { drop(id) }
+        saveSeeds()
     }
 
     func removeSeed(_ id: String) {
@@ -182,6 +244,7 @@ final class PeerManager {
         setSeeds([NodeAddress.parse(Self.defaultSeed)!])
     }
 
+    /// Removes a learned node and its pin. A peer may teach it again, unpinned.
     func forget(_ id: String) {
         directory.forget(id)
         drop(id)
@@ -190,9 +253,15 @@ final class PeerManager {
     }
 
     private func setSeeds(_ urls: [URL]) {
+        let before = Set(directory.records.keys)
         directory.setSeeds(urls)
+        // Including contacts still in progress: they must not write to a node added again.
+        for id in before.subtracting(directory.records.keys) { drop(id) }
+        saveSeeds()
+    }
+
+    private func saveSeeds() {
         defaults.set(seeds.map(\.id), forKey: Self.seedsKey)
-        for id in transports.keys where directory.records[id] == nil { drop(id) }
         saveNodes()
         shareNodes()
     }

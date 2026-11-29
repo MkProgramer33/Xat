@@ -49,10 +49,32 @@ nonisolated struct NodeRecord: Codable, Equatable, Identifiable, Sendable {
     var lastError: String?
     var nextAttempt = Date.distantPast
     var lastRegistration: Date?
+    /// The only TLS key accepted from this node (see `NodePinning`); nil until known.
+    var pin: String?
+    var pinSource: NodePinning.Source?
+    /// When the node was first seen presenting `pin`; nil while that is still to happen.
+    var pinnedAt: Date?
+    /// Pin of a refused key, until the node presents the right one or is removed.
+    var rejectedPin: String?
+
+    /// Stands for a refused key whose pin cannot be computed.
+    static let unsupportedKey = "unsupported key type"
+
+    enum PinStatus: Equatable, Sendable {
+        /// Waiting for a first contact (there may already be a pin to check then).
+        case pending
+        case pinned
+        /// The node presented another key and was refused.
+        case mismatch
+    }
+
+    var pinStatus: PinStatus {
+        rejectedPin != nil ? .mismatch : pinnedAt != nil ? .pinned : .pending
+    }
 
     var id: String { url.absoluteString }
     var hostPort: String { NodeAddress.hostPort(url) }
-    var isReachable: Bool { lastSuccess != nil && failures == 0 }
+    var isReachable: Bool { lastSuccess != nil && failures == 0 && rejectedPin == nil }
 }
 
 /// Every node the app knows: the user's seeds and those learned through peer exchange.
@@ -69,7 +91,7 @@ nonisolated struct NodeDirectory: Equatable, Sendable {
         let seedIDs = Set(seeds.map(\.absoluteString))
         // A saved seed that is no longer listed was removed, so it is not restored.
         for var record in history where !record.isSeed || seedIDs.contains(record.id) {
-            // Only the address and the last success survive a relaunch; try right away.
+            // Only the address, the pin and the last success survive a relaunch; try right away.
             record.isSeed = false
             record.failures = 0
             record.lastError = nil
@@ -121,20 +143,89 @@ nonisolated struct NodeDirectory: Equatable, Sendable {
     }
 
     /// Beyond the limit, drops the least useful learned nodes: never reached first, then
-    /// the most failing, then the longest silent.
+    /// the most failing, then the longest silent. Nodes with a verified pin go last, so that
+    /// a flood of addresses cannot make the app forget a pin and trust another key.
     private mutating func evict() {
         let learned = records.values.filter { !$0.isSeed }
         guard learned.count > Self.maxLearned else { return }
-        let worstFirst = learned.sorted {
-            let a = ($0.lastSuccess == nil ? 0 : 1, -$0.failures, $0.lastSuccess ?? .distantPast)
-            let b = ($1.lastSuccess == nil ? 0 : 1, -$1.failures, $1.lastSuccess ?? .distantPast)
-            return a < b
+        func value(_ record: NodeRecord) -> (Int, Int, Int, Date) {
+            (record.pinnedAt == nil ? 0 : 1, record.lastSuccess == nil ? 0 : 1,
+             -record.failures, record.lastSuccess ?? .distantPast)
         }
+        let worstFirst = learned.sorted { value($0) < value($1) }
         for record in worstFirst.prefix(learned.count - Self.maxLearned) {
             records[record.id] = nil
         }
     }
 
+    // MARK: - Pins
+
+    /// A pin the user typed for a node. It replaces a pin that was never verified (for
+    /// instance one advertised by a peer), but not a verified one: remove the node for that.
+    /// Returns true if the node's pin changed.
+    @discardableResult
+    mutating func setUserPin(_ pin: String, for id: String) throws -> Bool {
+        guard let pin = NodePinning.normalize(pin) else { throw NodeError.invalidPin }
+        guard var record = records[id] else { return false }
+        let same = record.pin.map { NodePinning.matches($0, pin) } ?? false
+        guard same || record.pinnedAt == nil else { throw NodeError.alreadyPinned }
+        record.pinSource = .user
+        if !same {
+            record.pin = pin
+            record.rejectedPin = nil
+            record.nextAttempt = .distantPast
+        }
+        records[id] = record
+        return !same
+    }
+
+    /// A pin a node advertised for a peer. Taken only for a learned node (not a seed) that
+    /// has no pin yet, and verified on first contact. `source` is the advertising node.
+    /// Returns the id of the node if it was pinned.
+    mutating func learnPin(_ pin: String, for address: String, from source: URL) -> String? {
+        guard let pin = NodePinning.normalize(pin),
+              let url = NodeAddress.url(fromPeerAddress: address),
+              NodeAddress.isLoopback(source) || !NodeAddress.isLoopback(url),
+              var record = records[url.absoluteString],
+              !record.isSeed, record.pin == nil
+        else { return nil }
+        record.pin = pin
+        record.pinSource = .learned
+        records[record.id] = record
+        return record.id
+    }
+
+    /// Stores the key seen on a first contact. Returns false, changing nothing, if the node
+    /// meanwhile got a different pin: that one stays.
+    mutating func trustOnFirstUse(_ pin: String, for id: String, at now: Date) -> Bool {
+        guard var record = records[id] else { return false }
+        if let existing = record.pin {
+            guard NodePinning.matches(existing, pin) else { return false }
+        } else {
+            record.pin = pin
+            record.pinSource = .firstContact
+        }
+        record.pinnedAt = record.pinnedAt ?? now
+        record.rejectedPin = nil
+        records[id] = record
+        return true
+    }
+
+    /// The node answered over a connection held to its pin.
+    mutating func confirmPin(_ id: String, at now: Date) {
+        guard var record = records[id], record.pin != nil else { return }
+        record.pinnedAt = record.pinnedAt ?? now
+        record.rejectedPin = nil
+        records[id] = record
+    }
+
+    /// The node presented a key other than its pinned one. The pin is kept.
+    mutating func pinMismatch(_ id: String, presented: String?, at now: Date) {
+        records[id]?.rejectedPin = presented ?? NodeRecord.unsupportedKey
+        failed(id, error: NodeError.pinMismatch(presented: presented).localizedDescription, at: now)
+    }
+
+    /// Removes a learned node, and with it its pin. (Seeds are removed with `setSeeds`.)
     mutating func forget(_ id: String) {
         if records[id]?.isSeed == false { records[id] = nil }
     }
@@ -155,6 +246,7 @@ nonisolated struct NodeDirectory: Equatable, Sendable {
         record.nextAttempt = now.addingTimeInterval(Self.syncInterval)
         if registered { record.lastRegistration = now }
         records[id] = record
+        confirmPin(id, at: now)
     }
 
     mutating func failed(_ id: String, error: String, at now: Date) {
