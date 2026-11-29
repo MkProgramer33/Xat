@@ -48,8 +48,11 @@ control. La Parte B de la demo mide exactamente esta dinámica y la contrasta co
   - `parse_note()` / `accept_note()` — validación e inserción de notas ajenas.
   - `to_json()` / `from_json()` — persistencia simple.
 - `p2p.py` — `PeerStore` (peers y caducidad) y `Replicator` (bucle nodo↔nodo).
+- `identity.py` — identidad TLS estable del nodo: certificado y clave autofirmados (EC P-256)
+  creados una vez y reutilizados; pin SHA-256 de la SPKI y contraste con el certificado TLS.
 - `main.py` — el nodo: API HTTP(S) en Flask.
 - `tests/replication_test.py` — prueba de extremo a extremo con tres nodos reales.
+- `tests/identity_test.py` — identidad estable, pin igual al de openssl, pins en `/peers`/`/register`.
 - `demo.py` — narración de principio a fin (Parte A + Parte B).
 
 ## Cómo ejecutar
@@ -161,7 +164,8 @@ El hash de una nota es el SHA-256 de su serialización canónica (`note.py`).
 | GET | `/inventory` | → `{"hashes": ["<hex>", ...]}` |
 | POST | `/getnotesbyhash` | `{"hashes": [...]}` → `{"notes": {hash: note_dict}}` (solo las que tiene) |
 | POST | `/putnotes` | `{"notes": [note_dict, ...]}` → `{"accepted": [hash, ...], "rejected": n}` |
-| POST | `/register` | `{"addr": "host:port", "kind": "phone"\|"node", "node_id": "..."}` → `{"self": "host:port", "peers": [{"addr","kind","node_id"}, ...]}` (sin el que llama). Un móvil sin listener alcanzable envía `"addr": "none"` |
+| GET | `/identity` | → `{"addr": "host:port", "node_id": "...", "pin_sha256": "<b64>"\|null}` (`null` con `--http`) |
+| POST | `/register` | `{"addr": "host:port", "kind": "phone"\|"node", "node_id": "..."}` → `{"self": "host:port", "peers": [{"addr","kind","node_id"[,"pin_sha256"]}, ...]}` (sin el que llama). Un móvil sin listener alcanzable envía `"addr": "none"` |
 | GET | `/peers` | → misma forma que `/register` |
 | GET | `/addpeer?peer=host:port` | Añade un peer `node` (debug) |
 | GET | `/getpeerstore`, `/getnotes`, `/getchilds`, `/` | Debug |
@@ -188,11 +192,38 @@ curl -k -X POST https://localhost:8000/register -H 'Content-Type: application/js
 curl -k https://localhost:8000/peers
 ```
 
+## Identidad y pin del nodo
+
+- **Una sola clave por nodo.** La primera vez que arranca, el nodo crea un certificado
+  autofirmado (EC P-256, SAN `localhost`/`127.0.0.1`, 10 años) y su clave privada (`0600`) en
+  `dag/.node_identity/<puerto>/` (o `--identity-dir`). Esta carpeta está en `.gitignore`.
+  En reinicios se reutiliza: el pin no cambia. Si faltan piezas o no se pueden leer, el
+  arranque falla en vez de regenerar la clave (un cambio de clave rompería a los peers).
+  Sustituye al `adhoc` de Werkzeug, que generaba un certificado nuevo en cada arranque.
+- **Pin.** `pin_sha256` = base64( SHA-256( SubjectPublicKeyInfo DER ) ), formato HPKP. Se
+  imprime al arrancar y se sirve en `/identity`. Equivale a:
+
+  ```bash
+  openssl x509 -in dag/.node_identity/8000/cert.pem -pubkey -noout \
+    | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64
+  ```
+
+- **Cómo llega a los peers.** Cada nodo, antes de replicar con un peer `node` (y cada 60 s),
+  pide su `/identity`, lo contrasta con el pin del certificado TLS que realmente presenta
+  (sin verificar la cadena) y lo guarda. `/peers` y `/register` incluyen `pin_sha256` en
+  las entradas `node` (`null` mientras no esté verificado); las entradas `phone` no lo llevan.
+  Los pins que llegan por gossip **no** se copian: solo cuenta lo verificado directamente.
+- **Cambio de clave.** Si un nodo conocido presenta otra clave, se conserva el pin antiguo,
+  se registra `presents a different key` y el fallo cuenta para la poda.
+- **Límite.** El pin se aprende en el primer contacto (TOFU). Un MitM presente en ese primer
+  contacto puede anunciar su propio pin. Un nodo podado que vuelve se trata como nuevo.
+
 ## Pruebas
 
 ```bash
 cd E2EE
 .venv/bin/python dag/tests/replication_test.py                    # puertos 8000-8003
+.venv/bin/python dag/tests/identity_test.py                       # puertos 8200-8204
 .venv/bin/python dag/tests/replication_test.py --base-port 18000  # si 8000 está ocupado
 .venv/bin/python dag/tests/replication_test.py --http             # en HTTP plano
 ```
@@ -206,5 +237,7 @@ puerto base + 3), caída y vuelta del bootstrap, y los detiene al terminar.
 - La API **no está autenticada**: cualquiera en la red puede publicar notas (pagando el
   PoW) o registrar direcciones, incluida una dirección `node` arbitraria a la que el
   nodo intentará llamar.
-- Las llamadas entre nodos no verifican el certificado (`verify=False`).
+- Las llamadas entre nodos no verifican la cadena del certificado (`verify=False`). El
+  pin sí se contrasta con el certificado presentado, pero solo en el primer contacto y
+  cada 60 s, no en cada petición.
 - El DAG vive en memoria, sin límite de tamaño; `/inventory` lo lista entero.

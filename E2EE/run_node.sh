@@ -6,6 +6,9 @@
 #   ./run_node.sh -n 192.168.1.20                  -> anuncia la IP de la LAN (móviles/otras máquinas)
 #   ./run_node.sh --public-addr host.example:8000  -> dirección pública anunciada (servidor)
 #   PORT=8001 ./run_node.sh -b localhost:8000      -> segundo nodo, se une al primero y replica
+#   ./run_node.sh --identity-dir /ruta/clave       -> identidad TLS en otro directorio
+#      (por defecto dag/.node_identity/<puerto>/: se crea la primera vez y se reutiliza;
+#       su pin SHA-256 se imprime al arrancar y se anuncia en /identity)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -6,7 +6,9 @@ from argparse import ArgumentParser
 from flask import Flask, request, jsonify, Response
 from dag import NoteDAG, parse_note
 from p2p import KINDS, MAX_NODE_ID, NO_ADDR, PeerStore, Replicator, is_addr
+from identity import load_or_create
 from threading import Thread
+from pathlib import Path
 import random
 import jsonpickle
 from uuid import uuid4
@@ -35,6 +37,9 @@ parser.add_argument('--http', action='store_true',
                          'default is HTTPS')
 parser.add_argument('--phone-ttl', default=120.0, type=float,
                     help='seconds without /register before a phone peer is forgotten')
+parser.add_argument('--identity-dir', default=None, type=str,
+                    help='directory with this node\'s TLS cert and key, created on first start '
+                         'and reused afterwards (default: dag/.node_identity/<port>/)')
 args = parser.parse_args()
 if args.boot_node and not is_addr(args.boot_node):
     parser.error('--boot-node must be host:port')
@@ -43,6 +48,18 @@ SCHEME = 'http' if args.http else 'https'
 SELF_ADDR = args.public_addr or f"{args.node_ip}:{args.port}"
 if not is_addr(SELF_ADDR):
     parser.error('--public-addr (or --node-ip) must give a valid host:port')
+
+# Identidad TLS estable: se crea una vez y se reutiliza (su pin es la identidad del nodo).
+# Con --http no hay TLS, así que no hay identidad que anunciar.
+IDENTITY = None
+if not args.http:
+    identity_dir = Path(args.identity_dir) if args.identity_dir else (
+        Path(__file__).resolve().parent / '.node_identity' / str(args.port))
+    try:
+        IDENTITY = load_or_create(identity_dir)
+    except ValueError as e:
+        parser.error(str(e))
+PIN_SHA256 = IDENTITY.pin_sha256 if IDENTITY else None
 
 # Bulletin-board genesis: no balances, just an empty genesis block.
 DAG = NoteDAG(3, 'uniform', rng=random.Random())
@@ -143,6 +160,13 @@ def register():
     return jsonify({"self": SELF_ADDR, "peers": peers}), 200
 
 
+# GET /identity -> {"addr": "host:port", "node_id": "...", "pin_sha256": "<b64>"|null}
+# pin_sha256 = base64(SHA-256(SPKI DER)) of this node's TLS key (HPKP format).
+@app.route('/identity', methods=['GET'])
+def identity():
+    return jsonify({"addr": SELF_ADDR, "node_id": args.node_id, "pin_sha256": PIN_SHA256}), 200
+
+
 # GET /peers -> same shape as /register's response
 @app.route('/peers', methods=['GET'])
 def peers():
@@ -184,9 +208,12 @@ if __name__ == '__main__':
     replicator = Replicator(DAG, PEERS, Fingerprint(), scheme=SCHEME,
                             boot_node=args.boot_node)
     Thread(target=replicator.run, daemon=True).start()
+    if IDENTITY:
+        print(f"Node identity: cert {IDENTITY.cert_path}")
+        print(f"Node pin_sha256: {PIN_SHA256}")
     print(f"Serving on {SCHEME}://0.0.0.0:{args.port} as {SELF_ADDR}")
     app.run(
         host='0.0.0.0',
         port=args.port,
-        ssl_context=None if args.http else Fingerprint.ssl_context(),
+        ssl_context=None if args.http else (str(IDENTITY.cert_path), str(IDENTITY.key_path)),
     )

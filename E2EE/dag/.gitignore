@@ -1,0 +1,2 @@
+# Identidad TLS de cada nodo (cert + clave privada): no se versiona.
+.node_identity/

@@ -11,7 +11,8 @@ todos los nodos que conocen. De ahí dos reglas:
     su `node_id`, no por su dirección: detrás de un NAT varios móviles pueden anunciar la
     misma, y uno sin listener en la LAN anuncia `"none"`.
   * Un peer `node` se contacta en cada vuelta del bucle de réplica y se olvida tras
-    `max_failures` fallos seguidos.
+    `max_failures` fallos seguidos. Cada nodo anuncia el pin de su clave (`pin_sha256`),
+    que el replicador aprende de su `/identity` y contrasta con el certificado TLS.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 from dag import NoteDAG, is_hash, parse_note
+from identity import is_pin, split_addr, tls_pin
 
 KINDS = ("phone", "node")
 MAX_NODE_ID = 128
@@ -46,9 +48,14 @@ class Peer:
     node_id: str
     last_seen: float
     failures: int = 0
+    pin_sha256: Optional[str] = None  # solo nodos; None hasta verificarlo
+    identity_checked: Optional[float] = None  # monotonic; cuándo se verificó por última vez
 
     def to_dict(self) -> dict:
-        return {"addr": self.addr, "kind": self.kind, "node_id": self.node_id}
+        d = {"addr": self.addr, "kind": self.kind, "node_id": self.node_id}
+        if self.kind == "node":
+            d["pin_sha256"] = self.pin_sha256
+        return d
 
 
 def _key(addr: str, kind: str, node_id: str) -> str:
@@ -63,12 +70,14 @@ class PeerStore:
     """Tabla de peers, segura entre hilos. Nunca contiene al propio nodo."""
 
     def __init__(self, self_addr: str, self_id: str, phone_ttl: float = 120.0,
-                 max_failures: int = 5, dead_ttl: float = 300.0):
+                 max_failures: int = 5, dead_ttl: float = 300.0,
+                 identity_ttl: float = 60.0):
         self.self_addr = self_addr
         self.self_id = self_id
         self.phone_ttl = phone_ttl
         self.max_failures = max_failures
         self.dead_ttl = dead_ttl
+        self.identity_ttl = identity_ttl  # cada cuánto se vuelve a verificar el pin
         self._peers: Dict[str, Peer] = {}  # clave: ver `_key`
         # Nodos podados: addr -> instante. Mientras estén aquí se ignoran si vuelven de
         # oídas (otro nodo aún no los habrá podado) y no se anuncian. Así un nodo muerto
@@ -149,6 +158,29 @@ class PeerStore:
         with self._lock:
             return [a for a, p in self._peers.items() if p.kind == "node"]
 
+    def identity_due(self, addr: str) -> bool:
+        """True si al nodo `addr` hay que (re)verificarle el pin en esta vuelta."""
+        with self._lock:
+            peer = self._peers.get(addr)
+            if not peer or peer.kind != "node":
+                return False
+            if peer.pin_sha256 is None or peer.identity_checked is None:
+                return True
+            return time.monotonic() - peer.identity_checked >= self.identity_ttl
+
+    def pin_of(self, addr: str) -> Optional[str]:
+        with self._lock:
+            peer = self._peers.get(addr)
+            return peer.pin_sha256 if peer and peer.kind == "node" else None
+
+    def set_pin(self, addr: str, pin: str) -> None:
+        """Guarda un pin ya verificado contra el certificado TLS del nodo."""
+        with self._lock:
+            peer = self._peers.get(addr)
+            if peer and peer.kind == "node":
+                peer.pin_sha256 = pin
+                peer.identity_checked = time.monotonic()
+
     def advertised(self, exclude: Optional[Tuple[str, str, str]] = None) -> List[dict]:
         """Lista para /peers y /register: teléfonos vivos y todos los nodos conocidos.
 
@@ -199,6 +231,8 @@ class Replicator:
         self.peers.advertised()  # poda de teléfonos aunque nadie consulte
         for addr in self.peers.node_addrs():
             try:
+                if self.scheme == "https" and self.peers.identity_due(addr):
+                    self._identify(addr)
                 self._gossip(addr)
                 self._pull(addr)
             except Exception as e:
@@ -223,6 +257,27 @@ class Replicator:
         if not isinstance(data, dict):
             raise ValueError(f"unexpected response from {path}")
         return data
+
+    def _identify(self, addr: str) -> None:
+        """Aprende el pin del nodo y lo contrasta con el certificado que presenta.
+
+        Un pin ya conocido no se sustituye: si el nodo cambia de clave, se rechaza (y el
+        fallo cuenta para la poda) en vez de aceptar la clave nueva en silencio.
+        """
+        pin = self._request(addr, "/identity").get("pin_sha256")
+        if not is_pin(pin):
+            raise ValueError("/identity has no valid pin_sha256")
+        host, port = split_addr(addr)
+        if tls_pin(host, port, timeout=self.timeout) != pin:
+            raise ValueError("pin_sha256 does not match the TLS certificate")
+        known = self.peers.pin_of(addr)
+        if known is not None and known != pin:
+            print(f"[p2p] node {addr} presents a different key than the pinned one; "
+                  f"keeping the old pin")
+            raise ValueError("key changed (pin mismatch)")
+        self.peers.set_pin(addr, pin)
+        if known is None:
+            print(f"[p2p] pinned node {addr} ({pin})")
 
     def _gossip(self, addr: str) -> None:
         """Nos presentamos al nodo y aprendemos los nodos que él conoce."""
