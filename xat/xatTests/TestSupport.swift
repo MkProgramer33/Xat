@@ -46,7 +46,7 @@ actor MockNode: NodeTransport {
         var accepted: [String] = []
         for note in notes {
             let json = String(decoding: try JSONEncoder().encode(note), as: UTF8.self)
-            if let hash = try? await board.insert(noteJSON: json, origin: .local) { accepted.append(hash) }
+            if let hash = try? await board.insert(noteJSON: json) { accepted.append(hash) }
         }
         return PutResult(accepted: accepted)
     }

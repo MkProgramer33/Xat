@@ -13,17 +13,10 @@ nonisolated enum DagError: LocalizedError {
     }
 }
 
-/// Where a note entered this phone's copy of the board.
-nonisolated enum DagOrigin: Equatable, Sendable {
-    case local
-    case node(String)
-    case lan(String)
-}
-
 nonisolated enum DagEvent: Equatable, Sendable {
     /// Notes that are new to this phone, in insertion order.
-    case inserted([String], origin: DagOrigin)
-    /// Notes that at least one other peer is now known to hold.
+    case inserted([String])
+    /// Notes that at least one node is now known to hold.
     case held(Set<String>)
 }
 
@@ -44,7 +37,7 @@ actor DagStore {
     /// Mirrors the C inventory (insertion order), to tell which notes an insert added.
     private var order: [String] = []
     private var known: Set<String> = []
-    /// Notes another peer holds. Not saved: the next sync reports them again.
+    /// Notes a node holds. Not saved: the next sync reports them again.
     private var held: Set<String> = []
     private var subscribers: [UUID: AsyncStream<DagEvent>.Continuation] = [:]
     private var saveTask: Task<Void, Never>?
@@ -101,25 +94,25 @@ actor DagStore {
         try check(e2ee_dag_add_local(dag, content, pubkey, timestamp, &json, &hashBuffer))
         guard let json else { throw DagError.core(E2EE_ERR_NOMEM.rawValue) }
         let hash = String(decoding: hashBuffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-        added([hash], origin: .local)
+        added([hash])
         return (hash, String(cString: json))
     }
 
     /// Validates and inserts one note given as JSON. Idempotent.
     @discardableResult
-    func insert(noteJSON: String, origin: DagOrigin) throws -> String {
+    func insert(noteJSON: String) throws -> String {
         let dag = try core()
         var hashBuffer = [CChar](repeating: 0, count: Int(E2EE_DAG_HASH_HEX) + 1)
         try check(e2ee_dag_insert_json(dag, noteJSON, &hashBuffer))
         let hash = String(decoding: hashBuffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-        if !known.contains(hash) { added([hash], origin: origin) }
+        if !known.contains(hash) { added([hash]) }
         return hash
     }
 
     /// Validates and inserts `{"notes":{hash:note}}`. Invalid notes are skipped.
     /// Returns the hashes that were new.
     @discardableResult
-    func insert(notesJSON: Data, origin: DagOrigin) throws -> [String] {
+    func insert(notesJSON: Data) throws -> [String] {
         let dag = try core()
         var terminated = notesJSON
         terminated.append(0)
@@ -131,16 +124,16 @@ actor DagStore {
         guard count >= 0 else { throw DagError.core(count) }
         guard count > 0 else { return [] }
         let new = Array(try inventory(of: dag).suffix(Int(count)))
-        added(new, origin: origin)
+        added(new)
         return new
     }
 
     @discardableResult
-    func insert(notes: [String: DagNote], origin: DagOrigin) throws -> [String] {
-        try insert(notesJSON: JSONEncoder().encode(NotesEnvelope(notes: notes)), origin: origin)
+    func insert(notes: [String: DagNote]) throws -> [String] {
+        try insert(notesJSON: JSONEncoder().encode(NotesEnvelope(notes: notes)))
     }
 
-    /// Records that another peer holds these notes. Hashes we don't have are ignored.
+    /// Records that a node holds these notes. Hashes we don't have are ignored.
     func markHeld(_ hashes: some Sequence<String> & Sendable) {
         let new = Set(hashes.filter { known.contains($0) && !held.contains($0) })
         guard !new.isEmpty else { return }
@@ -148,12 +141,12 @@ actor DagStore {
         publish(.held(new))
     }
 
-    private func added(_ hashes: [String], origin: DagOrigin) {
+    private func added(_ hashes: [String]) {
         order.append(contentsOf: hashes)
         known.formUnion(hashes)
         isDirty = true
         scheduleSave()
-        publish(.inserted(hashes, origin: origin))
+        publish(.inserted(hashes))
     }
 
     // MARK: - Locking

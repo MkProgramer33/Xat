@@ -4,8 +4,9 @@
 The scheme is the Double Ratchet of the Signal specification (Revision~4) in its
 header-encryption variant (specification chapter~4), with the algorithms of its
 section~7.2, a custom bootstrap and a custom address chain. It is implemented in
-\code{E2EE/libe2ee/src/} and is byte-compatible with the Python reference
-(\textsc{Test}). \textbf{X3DH (or PQXDH) is not used}: the shared secrets travel in the
+\code{E2EE/libe2ee/src/} and was written to be byte-compatible with a Python reference
+implementation (\textsc{Report}: the ratchet interoperability suite passed for version
+1.0 of this document; it is kept with the reference, outside the repository). \textbf{X3DH (or PQXDH) is not used}: the shared secrets travel in the
 invite instead of being agreed with identity keys and prekeys. The post-quantum
 ratchets described in Revision~4 are not implemented.
 
@@ -180,10 +181,9 @@ in one upload can, and others can copy many candidates at about 4\,096 hashes ea
 receiver must not yet have processed message 1 when the copy arrives (for example
 because the app is in the background); the copy can carry an earlier timestamp so that
 it is tried first. Confidentiality and authenticity of content are not broken; the
-effect is a denial of service and loss of message 1. The library README states that
-out-of-order reading ``cannot happen'' on a real board; that holds for honest posting
-only. A fix is to include the address in the associated data (a wire-format change in
-both implementations).
+effect is a denial of service and loss of message 1. The in-order assumption of the
+address chain holds for honest posting only. A fix is to include the address in the
+associated data (a wire-format change).
 
 \subsubsection*{Other limitations}
 

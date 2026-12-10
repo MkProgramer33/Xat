@@ -3,11 +3,11 @@ import Foundation
 import MachO
 import UIKit
 
-// On-device integrity checks (spec §4.2).
+// On-device integrity checks.
 //
 // Honest framing: on a device the attacker controls, every check here can be patched out or
 // the API under it hooked. They are deterrents that raise cost, not guarantees; the only
-// non-patchable anchor is server-side attestation (§4.3).
+// non-patchable anchor is server-side attestation (AppAttest.swift).
 
 nonisolated struct IntegrityFinding: Equatable, Sendable {
     enum Kind: String, CaseIterable, Sendable {

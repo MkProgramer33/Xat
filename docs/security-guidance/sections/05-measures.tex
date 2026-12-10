@@ -21,14 +21,13 @@ that the pin survives restarts and certificate renewal.
 equal to values computed with \texttt{openssl}, renewal with the same key accepted,
 another key refused, learned-pin conflicts ignored, flooding not evicting pinned nodes,
 and real TLS connections to an in-process server in which an impostor receives no
-request; node \code{identity_test.py} (33 checks: pin stable across restart, equal to
+request; node \code{identity_test.py} (32 checks: pin stable across restart, equal to
 \texttt{openssl}, carried in peer lists). \textsc{Report}: a two-node, two-simulator
 run in which a node restarted with a new key was shown as mismatched, received no
 messages and stayed refused after another node advertised the new pin.
 
 \textbf{Residual risk.} Trust on first use and learned pins (\wref{04}); pins stored
-unprotected (\wref{12}); no rotation or revocation; the LAN link is outside the measure
-(\wref{06}); node-to-node requests are not bound to the pin (\wref{10}). A compromised
+unprotected (\wref{12}); no rotation or revocation; node-to-node requests are not bound to the pin (\wref{10}). A compromised
 legitimate node still sees metadata. Not tested with an interception proxy, a public
 host name (App Transport Security may reject a self-signed certificate there) or a
 physical device.
@@ -112,20 +111,38 @@ check, key generation with the key identifier stored in the Keychain, attestatio
 $\mathrm{SHA\text{-}256}(challenge)$, assertion with
 $\mathrm{SHA\text{-}256}(body \,\Vert\, challenge)$). It compiles and \textbf{nothing
 calls it}; there is no entitlement, server verifier or gate.
-\code{docs/app-attest-design.md} describes the design: the node issues a single-use
-challenge, verifies the attestation chain to Apple's App Attest root, stores the public
-key and counter, and requires assertions on writes, with \emph{off}, \emph{observe} and
-\emph{enforce} modes.
+\textbf{Design.}
+
+\begin{enumerate}
+\item The node issues a random, single-use challenge with a short lifetime.
+\item \emph{Attestation, once per key.} The app generates a key in the Secure Enclave and
+  has it attested over the hash of the challenge. The node verifies the certificate chain
+  up to Apple's App Attest root (pinned in the verifier), the nonce carried by the
+  credential certificate, the application identifier
+  ($\mathrm{SHA\text{-}256}$ of team and bundle identifiers), the key identifier and the
+  environment (development or production), and stores the public key with a counter.
+\item \emph{Assertion, per protected request.} The app signs the hash of request body and
+  challenge. The node verifies the signature with the stored key and requires the counter
+  to increase, updating it atomically (replay protection).
+\item Three modes: \emph{off} (today's behaviour), \emph{observe} (log, never reject) and
+  \emph{enforce} (reject unattested writes). Only requests from phones are gated;
+  node-to-node traffic relies on pinning, since App Attest identifies apps, not nodes.
+\end{enumerate}
+
+The verifier must run outside the phone, because anything the phone reports about itself
+can be forged. It would depend on Apple's service being available, so reads should not
+fail closed; key identifiers and receipts identify a device and must not be shared.
 
 \textbf{Why it matters.} It is the only anchor in this design that a controlled device
 cannot patch, because the decision is taken on a server.
 
 \textbf{Needed to implement it.} App Attest capability and entitlement, a real App ID, a
 physical device, a CBOR and X.509 verifier with a challenge store and atomic counter,
-and negative tests. In addition, the design gates \texttt{/putnotes} and
+and negative tests. In addition, a first form of this design gated only \texttt{/putnotes} and
 \texttt{/getnotesbyhash}, but the node also accepts notes through \texttt{/addnote} and
 serves them through \texttt{/getnotesjson}; these must be gated or removed, and
-node-to-node replication needs a separate rule.
+node-to-node replication (which also uses \texttt{/getnotesbyhash}) needs a separate
+rule.
 
 \textbf{Residual risk even when implemented.} It identifies the app, not the user's
 intent; it does not protect a hooked genuine app, the node, or availability.
@@ -144,20 +161,23 @@ Swift compilation conditions (no \texttt{DEBUG}); \texttt{-assert-config Release
 Stack protection and position-independent execution are toolchain defaults and were
 verified.
 
-\textbf{Evidence.} Unsigned arm64 Release builds for a generic iOS device.
+\textbf{Evidence.} Unsigned arm64 Release builds for a generic iOS device. When the
+settings were introduced, the same code went from a 1.94~MB binary with 4\,906 defined
+symbols to a 907~KB binary with 1 (\textsc{Report}); the current source builds to 926~KB,
+still with 1 (\textsc{Test}).
 
 \begin{longtable}{@{}L{0.31}L{0.18}L{0.18}L{0.20}@{}}
 \toprule
 \textbf{Metric} & \textbf{Before hardening} & \textbf{After, same code} &
-\textbf{Baseline} \texttt{79137f0} \\
+\textbf{This version} \\
 \midrule
 \endhead
 Evidence basis & \textsc{Report} & \textsc{Report} & \textsc{Test} \\
-Binary size (bytes) & 1\,940\,112 & 907\,216 & 1\,072\,000 \\
-\texttt{nm -a} lines & 18\,692 & 1\,157 & 1\,302 \\
+Binary size (bytes) & 1\,940\,112 & 907\,216 & 926\,328 \\
+\texttt{nm -a} lines & 18\,692 & 1\,157 & 1\,187 \\
 Defined symbols & 4\,906 & 1 & 1 \\
-Swift-mangled \texttt{\$s} names & 9\,773 & 962 (imports) & 1\,058 (imports) \\
-Undefined symbols & 1\,155 & 1\,155 & 1\,300 \\
+Swift-mangled \texttt{\$s} names & 9\,773 & 962 (imports) & 946 (imports) \\
+Undefined symbols & 1\,155 & 1\,155 & 1\,185 \\
 Test or debug symbol names & 123 & 0 & 0 (see note) \\
 \texttt{\_\_stack\_chk\_guard} imported & yes & yes & yes \\
 PIE flag & yes & yes & yes \\
@@ -166,10 +186,10 @@ DWARF or dSYM inside the app & no & no & no \\
 \end{longtable}
 
 Note: the ``before'' and ``after'' columns were measured on the code as it was before
-the other phase-2 measures; the baseline column re-measures the final code, which is
-larger because of those measures. The measurement script reports one match for its
-test-name pattern on the baseline; it is a false positive (the letters occur inside an
-imported CoreFoundation symbol).
+pinning, integrity checks and storage encryption were added; the last column re-measures
+the current code, which includes them. One symbol name of the current build matches the
+test-name pattern; it is a false positive (the letters occur inside an imported
+CoreFoundation symbol).
 
 \textbf{Residual risk.} This raises effort; it does not stop an analyst. Imported
 symbols, Swift metadata, user-interface texts, protocol constants, the jailbreak and
@@ -238,7 +258,7 @@ stored ephemeral public key.}
 \textbf{Evidence.} \textsc{Test}: \code{SecureStoreTests} (23 tests): round trip, any
 modification detected, wrong or missing key, kind swapping, migration, plaintext
 rejection, no plaintext markers on disk, strict mode. A 10~MiB file was sealed in about
-29~ms and opened in about 41~ms on the Simulator. \textsc{Report}: after the end-to-end
+19~ms and opened in about 28~ms on the Simulator. \textsc{Report}: after the end-to-end
 run all saved files started with \texttt{XATE} and the log named the
 \texttt{secureEnclave} backend.
 
@@ -255,13 +275,12 @@ the main thread at launch.
 \subsection{Transactional decryption (denial-of-service fix)}
 
 \textbf{What/how.} Anyone can post to a visible address. Before the fix, the Python
-reference advanced the ratchet before verifying the MAC, so a copied header with a junk
+reference implementation advanced the ratchet before verifying the MAC, so a copied header with a junk
 body permanently desynchronised the receiver. Commit \texttt{dab1093} made the Python
 decryption snapshot and restore its state, consume a skipped key only on success and
 mark failed notes as seen; the C library works on a deep copy and commits only on
 success. The app tries every note at the address.
-\textbf{Evidence.} \textsc{Test}: \code{test_transactional.py} (5 tests), C
-\code{test_tamper_rollback}, Swift tamper test.
+\textbf{Evidence.} \textsc{Test}: C \code{test_tamper_rollback} and the Swift tamper test.
 \textbf{Residual risk.} It protects against notes that \emph{fail} verification only;
 see \wref{01} for a genuine note in the wrong place.
 
@@ -269,7 +288,8 @@ see \wref{01} for a genuine note in the wrong place.
 
 \textbf{What/how.} Plaintexts are padded to Padm\'e buckets with a 64-byte minimum
 before encryption (at most about 12\,\% overhead above the minimum). \textbf{Evidence.}
-\textsc{Test}: C and Python size agreement. \textbf{Residual risk.} The bucket, the
+\textsc{Test}: size vectors computed with the Python
+implementation, checked by the C unit tests. \textbf{Residual risk.} The bucket, the
 number and timing of notes stay visible.
 
 \subsection{File protection and backup exclusion}
@@ -292,10 +312,8 @@ list is still contacted (\wref{09}).
 non-integer values where integers are required, nesting limit 64); note limits (64~KiB,
 8 parents); recomputed hash and proof of work; hash table keyed with SipHash-2-4 under a
 random per-board key; fixed-length checks on invites, headers, ciphertexts and saved
-sessions; LAN frame, message and connection limits; filtering of addresses received
-from others; the node validates types and sizes and caps request size.
+sessions; filtering of addresses received from others; the node validates types and sizes and caps request size.
 \textbf{Evidence.} \textsc{Test}: C unit tests (8\,770 ratchet and 2\,385 DAG checks)
-also under AddressSanitizer and UndefinedBehaviorSanitizer; LAN codec tests;
-replication test (malformed and tampered notes rejected).
+also under AddressSanitizer and UndefinedBehaviorSanitizer; replication test (malformed and tampered notes rejected).
 \textbf{Residual risk.} No fuzzing campaign was run. Response sizes from nodes and
 total board size are unbounded (\wref{07}).

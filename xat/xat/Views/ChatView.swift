@@ -84,12 +84,12 @@ struct ChatView: View {
                     .foregroundStyle(.red)
             } else if let error = store.storageError ?? store.boardError {
                 Text(error).foregroundStyle(.red)
-            } else if NetworkSummary.isOnline(peers) {
+            } else if peers.reachableNodes > 0 {
                 Text(NetworkSummary.text(peers))
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("network-status")
             } else {
-                Text("No peers reachable. Messages wait on this phone.")
+                Text("No node reachable. Messages wait on this phone.")
                     .foregroundStyle(.orange)
                     .accessibilityIdentifier("network-status")
             }

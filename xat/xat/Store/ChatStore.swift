@@ -3,8 +3,8 @@ import Observation
 import os
 
 /// Owns conversations, their crypto sessions and persistence. Messages travel through
-/// this phone's copy of the bulletin board (`DagStore`); `PeerManager` and the LAN
-/// service carry the board's notes to and from other peers.
+/// this phone's copy of the bulletin board (`DagStore`); `PeerManager` carries the board's
+/// notes to and from the public nodes.
 @Observable
 final class ChatStore {
     private static let displayNameKey = "displayName"
@@ -218,7 +218,7 @@ final class ChatStore {
     }
 
     /// Encrypts, puts the note on our board and commits the send. It doesn't wait for
-    /// the network: the message stays pending until a peer holds the note.
+    /// the network: the message stays pending until a node holds the note.
     private func post(_ message: ChatMessage, in id: Conversation.ID) async throws {
         guard let session = sessions[id] else { return }
 
@@ -275,7 +275,7 @@ final class ChatStore {
         let notes = conversations.flatMap(\.messages).filter { $0.delivery == .pending }.compactMap(\.note)
         for note in notes {
             do {
-                try await dag.insert(noteJSON: note, origin: .local)
+                try await dag.insert(noteJSON: note)
             } catch {
                 boardError = error.localizedDescription
             }

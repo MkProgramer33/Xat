@@ -13,7 +13,7 @@
 #define E2EE_AES_BLOCK    16
 #define E2EE_HEADER_LEN   40             /* dh(32) || pn(4 BE) || n(4 BE) */
 #define E2EE_ENC_HEADER_LEN (16 + 48 + 32) /* iv || AES-CBC(PKCS7(header)) || tag = 96 */
-#define E2EE_MAX_SKIP     1000u          /* protocol.py DoubleRatchet.MAX_SKIP */
+#define E2EE_MAX_SKIP     1000u          /* as DoubleRatchet.MAX_SKIP in the Python reference */
 #define E2EE_MAX_SKIPPED_TOTAL 2000u     /* local cap on stored skipped keys (oldest evicted) */
 #define E2EE_MAX_PLAINTEXT ((size_t)64 * 1024 * 1024)
 

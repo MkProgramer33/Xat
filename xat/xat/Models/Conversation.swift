@@ -12,9 +12,8 @@ struct OutboundNote: Codable, Equatable {
 
 struct ChatMessage: Codable, Identifiable, Equatable {
     enum Kind: String, Codable { case hello, text }
-    /// `sending`: not yet on our board. `pending`: on our board, no other peer is known
-    /// to have it. `sent`: at least one node or phone holds it. `failed`: it couldn't be
-    /// put on our board.
+    /// `sending`: not yet on our board. `pending`: on our board, no node is known to have
+    /// it. `sent`: at least one node holds it. `failed`: it couldn't be put on our board.
     enum Delivery: String, Codable { case sending, pending, sent, failed }
 
     var id = UUID()
@@ -24,7 +23,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     /// `nil` for received messages.
     var delivery: Delivery?
     var outbound: OutboundNote?
-    /// While pending: the mined note, kept until a peer holds it.
+    /// While pending: the mined note, kept until a node holds it.
     var noteHash: String?
     var note: String?
 

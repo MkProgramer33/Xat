@@ -3,8 +3,9 @@
  *
  * Double Ratchet (Signal spec rev. 4, header-encryption variant) over a
  * Public Bulletin Board (PBB) whose per-message addresses are derived from
- * the message keys, plus Padmé length padding. Byte-compatible with
- * E2EE/protocol/protocol.py + E2EE/fingerprinting/fingerprint.py.
+ * the message keys, plus Padmé length padding. Byte-compatible with the TFG's
+ * Python reference ratchet (not part of this repository); padding as in
+ * E2EE/fingerprinting/fingerprint.py.
  *
  * NOT AUDITED. Sessions are NOT thread-safe: serialize access per session.
  */
@@ -42,7 +43,8 @@ E2EE_API int  e2ee_session_can_send(const e2ee_session *s);       /* 0 while CKs
 E2EE_API int  e2ee_session_send_address(const e2ee_session *s, uint8_t out[E2EE_ADDR_LEN]);
 E2EE_API int  e2ee_session_recv_address(const e2ee_session *s, uint8_t out[E2EE_ADDR_LEN]);
 /* Pads plaintext with Padmé, encrypts with the ratchet at the CURRENT send address.
-   Ratchet state advances; the send address does NOT (mirrors middleware: commit after the POST succeeds).
+   Ratchet state advances; the send address does NOT: commit it with e2ee_commit_send once the
+   note is stored or posted.
    Outputs malloc'd buffers to be released with e2ee_buffer_free. */
 E2EE_API int  e2ee_encrypt(e2ee_session *s, const uint8_t *pt, size_t pt_len,
                            uint8_t **header_out, size_t *header_len,

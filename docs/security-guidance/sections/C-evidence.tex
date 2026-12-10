@@ -1,10 +1,10 @@
 \chapter{Test evidence summary}
 \label{app:evidence}
 
-\section{Executed again for this document}
+\section{Executed for this version}
 
-All on 29 November 2026, on a clean export of commit \texttt{79137f0} outside the
-repository, on an Intel Mac (macOS 15.7.4, Xcode 26.3).
+All on 10 December 2026, on the evaluated source (the working tree of this revision on
+top of commit \texttt{c62dc58}), on an Intel Mac (macOS 15.7.4, Xcode 26.3).
 
 \begin{longtable}{@{}L{0.43}L{0.48}@{}}
 \toprule
@@ -12,23 +12,21 @@ repository, on an Intel Mac (macOS 15.7.4, Xcode 26.3).
 \midrule
 \endhead
 App unit tests, iOS 26.3 Simulator (iPhone 16e), scheme \texttt{xat}, target
-\texttt{xatTests} & \textbf{107 tests, 0 failures}, none skipped \\
+\texttt{xatTests} & \textbf{96 tests, 0 failures}, none skipped \\
 Unsigned Release build, generic iOS device (arm64) & Succeeded; minimum OS 18.0; four
 actor-isolation warnings in \code{IntegrityChecks.swift} \\
 \texttt{make test} (C library) & 8\,770 ratchet checks and 2\,385 DAG checks, 0
 failures \\
 \texttt{make test-asan} (AddressSanitizer, UBSan) & The same checks, 0 failures, no
 sanitizer report \\
-\texttt{make interop} & 833 Python-to-C and 815 C-to-Python messages, 4\,998 checks,
-passed \\
 \texttt{make dag-interop} & Passed: identical hashes in both directions (28 Python-mined
 and 20 C-mined notes), tampered note rejected \\
-\code{protocol/test_transactional.py} & 5 tests, passed \\
 \code{dag/tests/replication_test.py} (ports 18300 and up) & 55 checks, passed \\
-\code{dag/tests/identity_test.py} (ports 18400 and up) & 33 checks, passed \\
+\code{dag/tests/identity_test.py} (ports 18400 and up) & 32 checks, passed \\
+\code{xat/scripts/e2e_p2p.sh}: three nodes, two simulators, real interface &
+Passed: steps a--d below, both UI tests with no failures \\
 Release binary measurement & Section~\ref{sec:m-hardening} \\
-Monocypher provenance & Vendored files identical to the official 4.0.2 archive \\
-Local protocol checks (below) & Behaviour confirmed \\
+Monocypher files & SHA-256 equal to the values of Chapter~\ref{ch:dependencies} \\
 \bottomrule
 \end{longtable}
 
@@ -43,7 +41,6 @@ Local protocol checks (below) & Behaviour confirmed \\
 \texttt{NodePinningTests}, \texttt{NodePinStoreTests},
 \texttt{PeerManagerPinningTests}, \texttt{NodeClientTLSTests} & 19 & Pinning \\
 \texttt{IntegrityChecksTests}, \texttt{SecurityPolicyTests} & 17 & Integrity \\
-\texttt{LANCodecTests}, \texttt{LANExchangeTests} & 11 & Local network \\
 \texttt{DagStoreTests} & 9 & Board \\
 \texttt{CSecureSessionTests}, \texttt{WireFormatTests} & 10 & Ratchet wrapper, wire
 format \\
@@ -51,14 +48,52 @@ format \\
 Synchronisation and peers \\
 \texttt{ChatStoreTests} & 4 & Pairing, delivery, relaunch, migration \\
 \midrule
-Total & 107 & \\
+Total & 96 & \\
+\bottomrule
+\end{longtable}
+
+\subsection*{End-to-end steps}
+
+\begin{longtable}{@{}L{0.07}L{0.84}@{}}
+\toprule
+\textbf{Step} & \textbf{What was checked} \\
+\midrule
+\endhead
+a & Pairing by invite and messages both ways with three nodes up; the second app learned
+the other nodes from the default seed. \\
+b & Seed node killed: messages flow through the learned nodes, also after the app returns
+from the background. \\
+c & All nodes killed: new messages stay \emph{pending}. One node restarted empty and
+alone: the phones refilled it and the messages were delivered. \\
+d & One app relaunched: history persists and the chat continues. The seed returned empty
+and received the whole conversation. \\
+\bottomrule
+\end{longtable}
+
+At every checkpoint with a node up, its notes held only ciphertext, each at a different
+address, and no node listed a phone.
+
+\section{Carried over from version 1.0 (not executed again)}
+
+Run on 29 November 2026 on commit \texttt{79137f0}. The first two used code that is no
+longer part of the repository. The local protocol checks ran against library sources that
+have changed only in comments since.
+
+\begin{longtable}{@{}L{0.43}L{0.48}@{}}
+\toprule
+\textbf{Suite} & \textbf{Result} \\
+\midrule
+\endhead
+\texttt{make interop} (ratchet, C and Python reference) & 833 Python-to-C and 815
+C-to-Python messages, 4\,998 checks, passed \\
+\code{test_transactional.py} (Python reference) & 5 tests, passed \\
 \bottomrule
 \end{longtable}
 
 \subsection*{Local protocol checks}
 
-A small program, linked against the baseline library sources and not part of the
-repository, performed the following.
+A small program, linked against the library sources of commit \texttt{79137f0} and not
+part of the repository, performed the following.
 
 \begin{longtable}{@{}L{0.63}L{0.28}@{}}
 \toprule
@@ -86,16 +121,13 @@ first reply & Yes; yes \\
 
 \section{Taken from development reports (not executed again)}
 
+Runs of earlier versions of the code, from work sessions before version 1.0.
+
 \begin{longtable}{@{}L{0.43}L{0.48}@{}}
 \toprule
 \textbf{Run} & \textbf{Reported result} \\
 \midrule
 \endhead
-\code{xat/scripts/e2e_p2p.sh}: three nodes, two simulators, real interface & Steps a--e
-and epilogue passed: pairing; seed killed; all nodes killed (LAN only); one node
-restarted and refilled by the phones; relaunch offline. Nodes held only ciphertext at
-distinct addresses. Run again with storage encryption on a pre-commit snapshot: passed.
-\\
 Pinning run: two nodes, two simulators (temporary UI driver) & 5 of 5 UI tests; wrong
 typed pin refused; key change refused and shown \\
 Integrity on the Simulator & Debugger detected in Debug and Release; anti-attach
@@ -105,7 +137,7 @@ Release simulator launch & Application started \\
 \bottomrule
 \end{longtable}
 
-The first two reports note unreliable user-interface runs under very high machine load,
+The pinning and integrity reports note unreliable user-interface runs under very high machine load,
 and one Release launch anomaly during the integrity work whose cause was not
 established; later runs of the same scenario succeeded.
 

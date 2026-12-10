@@ -15,11 +15,11 @@ copy the whole board. A note holds only an encrypted header, a ciphertext and an
 address that changes with every message; the two chat partners are the only parties
 expected to know which addresses are theirs.
 
-Every iPhone is a full peer: it keeps a copy of the board, mines its own notes and
-validates the notes it receives. Phones synchronise with always-on public nodes over
-HTTPS and with each other directly on a shared local network (Bonjour discovery), so a
-conversation survives the loss of any single node, and continues on one Wi-Fi network
-with no node at all.
+For the data, every iPhone is a full peer of the DAG: it keeps a copy of the board,
+mines its own notes and validates the notes it receives. On the network it is not a
+peer: it only opens connections, over HTTPS, to always-on public nodes, and nothing
+connects to it. A conversation survives the loss of any single node; with no node
+reachable, messages wait on the phone.
 
 \section{Functions available to the user}
 
@@ -30,7 +30,7 @@ with no node at all.
   (\emph{pending}) or has been seen on at least one other peer (\emph{sent}).
 \item Delete a conversation; set an optional display name that is sent, encrypted, to
   the contact on joining.
-\item Manage seed nodes and node key pins, and inspect learned nodes and nearby phones.
+\item Manage seed nodes and node key pins, and inspect learned nodes.
 \end{itemize}
 
 Not offered: group chats, attachments, voice or video, push notifications, background
@@ -61,9 +61,9 @@ and the header keys inside an invite, weaken it (\wref{02}, \wref{05}). \\
 O5 & Saved data is unreadable from storage alone. &
 Met for chats and the board file with a Secure Enclave key (device behaviour not
 tested on hardware). Preferences stay in plain text (\wref{12}). \\
-O6 & No single server is required. & Met for nodes already learned or a shared local
-network. There is no NAT traversal or push delivery. Availability against a deliberate
-attacker is weak (\wref{07}). \\
+O6 & No single server is required. & Met for nodes already learned: any one of them is
+enough. Some node is always needed; there is no direct phone-to-phone path and no push
+delivery. Availability against a deliberate attacker is weak (\wref{07}). \\
 O7 & A tampered runtime is noticed. & Best-effort detection with a warning by default;
 no server-side attestation (\wref{14}). \\
 \bottomrule

@@ -27,7 +27,7 @@ final class NodeSyncTests: XCTestCase {
         let ours = try await phone.addNotes(3, prefix: "phone")
         let theirs = try await node.board.addNotes(2, prefix: "node")
 
-        let outcome = try await NodeSync.round(node: "n", transport: node, dag: phone, state: .init())
+        let outcome = try await NodeSync.round(transport: node, dag: phone, state: .init())
         XCTAssertEqual(outcome.pushed, 3)
         XCTAssertEqual(outcome.pulled, 2)
         let phoneInventory = try await phone.inventory()
@@ -37,7 +37,7 @@ final class NodeSyncTests: XCTestCase {
         let held = await phone.held(among: Set(ours + theirs))
         XCTAssertEqual(held, Set(ours + theirs))
 
-        let idle = try await NodeSync.round(node: "n", transport: node, dag: phone, state: outcome.state)
+        let idle = try await NodeSync.round(transport: node, dag: phone, state: outcome.state)
         XCTAssertEqual(idle.pushed + idle.pulled, 0)
         let puts = await node.putSizes
         let pulls = await node.pullSizes
@@ -49,14 +49,14 @@ final class NodeSyncTests: XCTestCase {
         let node = MockNode()
         let phone = quickBoard()
         try await phone.addNotes(450)
-        _ = try await NodeSync.round(node: "n", transport: node, dag: phone, state: .init())
+        _ = try await NodeSync.round(transport: node, dag: phone, state: .init())
         let puts = await node.putSizes
         XCTAssertEqual(puts, [200, 200, 50])
 
         let full = MockNode()
         try await full.board.addNotes(120)
         let fresh = DagStore(directory: nil)
-        _ = try await NodeSync.round(node: "n", transport: full, dag: fresh, state: .init())
+        _ = try await NodeSync.round(transport: full, dag: fresh, state: .init())
         let pulls = await full.pullSizes
         XCTAssertEqual(pulls, [50, 50, 20])
         let count = try await fresh.count()
@@ -68,11 +68,11 @@ final class NodeSyncTests: XCTestCase {
         await node.setRefusesPuts(true)
         let phone = quickBoard()
         let hashes = try await phone.addNotes(2)
-        let first = try await NodeSync.round(node: "n", transport: node, dag: phone, state: .init())
+        let first = try await NodeSync.round(transport: node, dag: phone, state: .init())
         XCTAssertEqual(first.state.refusedByNode, Set(hashes))
         let held = await phone.held(among: Set(hashes))
         XCTAssertTrue(held.isEmpty)
-        _ = try await NodeSync.round(node: "n", transport: node, dag: phone, state: first.state)
+        _ = try await NodeSync.round(transport: node, dag: phone, state: first.state)
         let puts = await node.putSizes
         XCTAssertEqual(puts, [2])
     }
@@ -81,11 +81,11 @@ final class NodeSyncTests: XCTestCase {
         // The node's board accepts notes without proof of work; ours must not.
         let node = LyingNode()
         let phone = DagStore(directory: nil)
-        let first = try await NodeSync.round(node: "n", transport: node, dag: phone, state: .init())
+        let first = try await NodeSync.round(transport: node, dag: phone, state: .init())
         XCTAssertEqual(first.state.invalidFromNode, [LyingNode.hash])
         let count = try await phone.count()
         XCTAssertEqual(count, 0)
-        _ = try await NodeSync.round(node: "n", transport: node, dag: phone, state: first.state)
+        _ = try await NodeSync.round(transport: node, dag: phone, state: first.state)
         let pulls = await node.pulls
         XCTAssertEqual(pulls, 1)
     }
@@ -94,7 +94,7 @@ final class NodeSyncTests: XCTestCase {
         let node = MockNode()
         await node.setDown(true)
         do {
-            _ = try await NodeSync.round(node: "n", transport: node, dag: quickBoard(), state: .init())
+            _ = try await NodeSync.round(transport: node, dag: quickBoard(), state: .init())
             XCTFail("no error")
         } catch {}
     }

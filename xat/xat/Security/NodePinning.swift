@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Security
 
-/// Public-key pinning for nodes (`docs/phase2-security-spec.md` §4.1).
+/// Public-key pinning for nodes.
 ///
 /// A node's **pin** is `base64(SHA-256(SubjectPublicKeyInfo DER))` of the key in its TLS
 /// leaf certificate: the HPKP `pin-sha256` format, and what the node prints at startup and

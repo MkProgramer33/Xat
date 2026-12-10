@@ -36,7 +36,7 @@ final class ChatStoreTests: XCTestCase {
 
     private func sync(_ phone: inout Phone, with node: MockNode) async throws {
         phone.state = try await NodeSync.round(
-            node: "n", transport: node, dag: phone.board, state: phone.state
+            transport: node, dag: phone.board, state: phone.state
         ).state
     }
 

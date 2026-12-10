@@ -23,7 +23,7 @@ final class DagStoreTests: XCTestCase {
 
         // The mined JSON is accepted by another board under the same hash.
         let other = DagStore(directory: nil)
-        let hash = try await other.insert(noteJSON: first.json, origin: .node("x"))
+        let hash = try await other.insert(noteJSON: first.json)
         XCTAssertEqual(hash, first.hash)
     }
 
@@ -50,7 +50,7 @@ final class DagStoreTests: XCTestCase {
         let notes = try await source.notes(inventory)
         let target = DagStore(directory: nil)
         let new = try await target.insert(
-            notes: Dictionary(uniqueKeysWithValues: notes.map { ($0.hash, $0.note) }), origin: .lan("p")
+            notes: Dictionary(uniqueKeysWithValues: notes.map { ($0.hash, $0.note) })
         )
         XCTAssertEqual(Set(new), Set(inventory))
     }
@@ -71,14 +71,14 @@ final class DagStoreTests: XCTestCase {
         batch[hashes[2]] = forged
 
         let target = DagStore(directory: nil)
-        let new = try await target.insert(notes: batch, origin: .node("n"))
+        let new = try await target.insert(notes: batch)
         XCTAssertEqual(Set(new), Set(hashes.prefix(2)))
-        let again = try await target.insert(notes: batch, origin: .node("n"))
+        let again = try await target.insert(notes: batch)
         XCTAssertTrue(again.isEmpty)
         let missing = try await target.missing(hashes + hashes)
         XCTAssertEqual(missing, [hashes[2]])
         do {
-            _ = try await target.insert(notesJSON: Data("not json".utf8), origin: .node("n"))
+            _ = try await target.insert(notesJSON: Data("not json".utf8))
             XCTFail("accepted garbage")
         } catch {}
     }
@@ -88,7 +88,7 @@ final class DagStoreTests: XCTestCase {
         var events = await board.events().makeAsyncIterator()
         let note = try await board.addLocal(content: "a", pubkey: testAddress, timestamp: 1)
         let inserted = await events.next()
-        XCTAssertEqual(inserted, .inserted([note.hash], origin: .local))
+        XCTAssertEqual(inserted, .inserted([note.hash]))
 
         await board.markHeld([String(repeating: "0", count: 64)])   // unknown: ignored
         await board.markHeld([note.hash])
@@ -98,10 +98,10 @@ final class DagStoreTests: XCTestCase {
         let among = await board.held(among: [note.hash, "x"])
         XCTAssertEqual(among, [note.hash])
 
-        try await board.insert(noteJSON: note.json, origin: .node("n"))   // known: silent
+        try await board.insert(noteJSON: note.json)   // known: silent
         let second = try await board.addLocal(content: "b", pubkey: testAddress, timestamp: 2)
         let next = await events.next()
-        XCTAssertEqual(next, .inserted([second.hash], origin: .local))
+        XCTAssertEqual(next, .inserted([second.hash]))
     }
 
     func testPersistsAcrossInstances() async throws {

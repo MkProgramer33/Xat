@@ -1,4 +1,4 @@
-\section{Communication: bulletin board, nodes and local network}
+\section{Communication: bulletin board and public nodes}
 \label{sec:communication}
 
 \subsection{Addressing on the public bulletin board}
@@ -38,8 +38,8 @@ SHA-256( json.dumps({"content", "parents" (sorted), "nonce", "timestamp", "pubke
          sort_keys=True, separators=(",", ":"), ensure_ascii=False) in UTF-8 )
 \end{lstlisting}
 
-computed identically by the C core and the Python node (\textsc{Test}: both
-interoperability suites). A note is valid if the hex hash starts with
+computed identically by the C core and the Python node (\textsc{Test}: the DAG
+interoperability suite). A note is valid if the hex hash starts with
 \textbf{3 zeros}, that is 12 bits, about 4\,096 hash evaluations on average. A new note
 references up to two tips chosen uniformly at random (C: \code{SecRandomCopyBytes} with
 rejection sampling).
@@ -72,7 +72,8 @@ ratchet. The board is never pruned (\wref{07}).
 
 \subsection{Synchronisation with public nodes}
 
-Phones only dial out. Nodes never connect to phones.
+Phones only dial out. Nodes never connect to phones, and phones never connect to each
+other: iPhones are full DAG peers for the data, but not network-reachable peers.
 
 \begin{longtable}{@{}L{0.27}L{0.45}L{0.19}@{}}
 \toprule
@@ -80,16 +81,15 @@ Phones only dial out. Nodes never connect to phones.
 \midrule
 \endhead
 \texttt{GET /identity} & Address, node ID, pin. & App (first contact), nodes \\
-\texttt{POST /register} & Heartbeat and peer exchange: returns peers except the caller.
-& App, nodes \\
+\texttt{POST /register} & Heartbeat and peer exchange: returns the known nodes, except
+the caller. Phones are never listed. & App, nodes \\
 \texttt{GET /inventory} & Hashes of every note held. & App, nodes \\
 \texttt{POST /getnotesbyhash} & Returns the requested notes that exist. & App, nodes \\
 \texttt{POST /putnotes} & Stores already-mined notes after validation; answers with
 accepted hashes. & App \\
-\texttt{POST /addnote} & The node mines a note for the caller. & Python middleware \\
-\texttt{GET /getnotesjson} & Dumps notes, optionally filtered by address. & Python
-middleware, tests \\
-\texttt{GET /peers} & Peer table. & Debugging, tests \\
+\texttt{POST /addnote} & The node mines a note for the caller. & Tests; not the app \\
+\texttt{GET /getnotesjson} & Dumps notes, optionally filtered by address. & Tests \\
+\texttt{GET /peers} & Known nodes. & Debugging, tests \\
 \texttt{GET /addpeer}, \texttt{/getpeerstore}, \texttt{/getnotes}, \texttt{/getchilds},
 \texttt{/} & Debugging endpoints. & --- \\
 \bottomrule
@@ -106,7 +106,7 @@ are limited to 16~MiB.
 \node[actor] (c) at (12.2,0) {Node 2};
 \foreach \x in {0,6.4,12.2} \draw[lifeline] (\x,-0.45) -- (\x,-8.6);
 \draw[msg] (0,-1.0) -- node[lbl,above] {POST /register (every 30 s)} (6.4,-1.0);
-\draw[msg] (6.4,-1.7) -- node[lbl,above] {peers, node pins} (0,-1.7);
+\draw[msg] (6.4,-1.7) -- node[lbl,above] {nodes and their pins} (0,-1.7);
 \draw[msg] (0,-2.6) -- node[lbl,above] {GET /inventory (every 2.5 s)} (6.4,-2.6);
 \draw[msg] (6.4,-3.3) -- node[lbl,above] {hashes} (0,-3.3);
 \node[act] at (0,-4.1) {compare with\\local inventory};
@@ -132,63 +132,17 @@ validly, is not exchanged with it again while it stays reachable.
 \textbf{Peer exchange.} From each answer the app takes up to 64 node addresses (at
 most 64 learned nodes are retained). Loopback names are ignored unless they come from a
 node that is itself on loopback; the filter is textual. No other destination is
-excluded, so a node or LAN peer can make the phone attempt an HTTPS contact with any
-host and port it names (\wref{09}). Phone addresses reported by a node are dialled
-only if they are private IPv4 addresses on one of the phone's own subnets, and expire
-after 120~s.
+excluded, so a node can make the phone attempt an HTTPS contact with any host and port
+it names (\wref{09}). Entries that are not nodes are ignored.
 
 \textbf{Node behaviour.} About every 3~s a node registers with each known node, pulls
 what it lacks and validates it. It forgets phones after 120~s without a heartbeat and
-nodes after 5 consecutive failures (ignoring hearsay about them for 300~s). It checks
+nodes after 5 consecutive failures (ignoring hearsay about them for 300~s). Its answers
+to \texttt{/register} and \texttt{/peers}, and its debugging endpoints, list nodes only:
+a phone cannot be connected to, so publishing it would only disclose its identifier. It checks
 each peer's \code{/identity} against the certificate presented on a separate
 connection, at first contact and then every 60~s; the replication requests themselves
 do not verify certificates (\wref{10}). The board lives in memory only.
-
-\subsection{Local-network gossip (Bonjour)}
-
-While in the foreground the app advertises \texttt{\_xat.\_tcp} with its node ID as the
-service name, browses for the same service, and keeps one TCP connection per phone
-(cellular interfaces are excluded). Frames are a 4-byte big-endian length followed by
-JSON, at most 4~MiB.
-
-\begin{longtable}{@{}L{0.17}L{0.34}L{0.40}@{}}
-\toprule
-\textbf{Message} & \textbf{Content} & \textbf{Handling} \\
-\midrule
-\endhead
-\texttt{hello} & \texttt{node\_id} & Must be first, 1--128 bytes, not our own;
-otherwise the link is dropped. Not authenticated. \\
-\texttt{inv} & Note hashes (5\,000 per message) & Ask for the missing ones; hashes we
-hold are marked as held by a peer. \\
-\texttt{getnotes} & Hashes & Answer with at most 200 notes. \\
-\texttt{notes} & Map of hash to note (at most 200 notes, about 2 MiB per message sent)
-& Validate and insert; acknowledge with \texttt{inv}. \\
-\texttt{peers} & Public node addresses & Learn up to 64 per message; no pins are
-accepted from the LAN. \\
-\bottomrule
-\end{longtable}
-
-\begin{figure}[htbp]
-\centering
-\begin{tikzpicture}[x=1cm,y=1cm]
-\node[actor] (a) at (0,0) {Phone A};
-\node[actor] (b) at (11,0) {Phone B};
-\foreach \x in {0,11} \draw[lifeline] (\x,-0.45) -- (\x,-6.8);
-\draw[link] (0,-0.9) -- node[lbl,above] {mDNS discovery of \_xat.\_tcp, TCP connect} (11,-0.9);
-\draw[link] (0,-1.9) -- node[lbl,above] {hello\{node\_id\}, peers\{nodes\}, inv\{hashes\}} (11,-1.9);
-\draw[msg] (11,-2.9) -- node[lbl,above] {getnotes\{missing hashes\}} (0,-2.9);
-\draw[msg] (0,-3.8) -- node[lbl,above] {notes\{hash: note\}} (11,-3.8);
-\draw[msg] (11,-4.7) -- node[lbl,above] {inv\{accepted\} (acknowledgement)} (0,-4.7);
-\draw[msg] (0,-5.6) -- node[lbl,above] {new local note pushed at once: notes\{...\}} (11,-5.6);
-\draw[link] (0,-6.5) -- node[lbl,above] {inventories repeated every 10 s; idle links closed after 35 s} (11,-6.5);
-\end{tikzpicture}
-\caption{Phone-to-phone exchange. Phones also bridge: notes obtained from a node are
-announced on the LAN and conversely.}
-\label{fig:lan}
-\end{figure}
-
-Resource limits: 32 connections, 8~s to send \texttt{hello}, one message processed at a
-time per link. The link is \textbf{neither encrypted nor authenticated} (\wref{06}).
 
 \subsection{Delivery semantics}
 
@@ -198,10 +152,10 @@ time per link. The link is \textbf{neither encrypted nor authenticated} (\wref{0
 \midrule
 \endhead
 sending & Not yet on this phone's board. \\
-pending & Mined and on this phone's board; no peer is known to hold it. The mined note
+pending & Mined and on this phone's board; no node is known to hold it. The mined note
 is also kept with the message so it can be restored if the board was not saved. \\
-sent & A node accepted it or listed it, or a LAN peer listed it. \textbf{This is an
-unauthenticated claim, not a delivery or read receipt} (\wref{08}). \\
+sent & A node accepted it or listed it. \textbf{This is an unauthenticated claim of the
+node, not a delivery or read receipt} (\wref{08}). \\
 failed & It could not be written to the local board; the user can retry. \\
 \bottomrule
 \end{longtable}
@@ -220,11 +174,10 @@ notes but not a genuine later note copied to the current address (\wref{01}).
 \textbf{Strengths.} Confidentiality and integrity of content do not depend on any node
 or link. Because phones download the whole board, a node does not learn from requests
 which addresses a phone is interested in. Every received note is validated before it is
-stored. The loss of a node is tolerated as long as another known node or a shared
-local network remains.
+stored. The loss of a node is tolerated as long as another known node remains; while
+none is reachable, messages stay on the phone and are sent when one returns.
 
 \textbf{Limitations.} Uploads reveal which device first offered a note (\wref{05}); the
-LAN link and the node API are open (\wref{06}, \wref{09}); an attacker can flood or
-withhold (\wref{07}); one lost message stalls its direction, because the next address
-cannot be derived; there is no NAT hole punching, background synchronisation or push
-notification.
+node API is open (\wref{09}); an attacker can flood or withhold (\wref{07}); one lost
+message stalls its direction, because the next address cannot be derived; there is no
+direct phone-to-phone path, background synchronisation or push notification.

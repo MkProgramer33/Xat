@@ -442,7 +442,7 @@ static void test_serialize(void)
     e2ee_session_free(alice);
 
     CHECK_RC(dec_expect(bob2, &x1, "skipme"), E2EE_OK);        /* skipped key survived */
-    /* Like protocol.py, each next address is HKDF(mk, salt=current recv address), so
+    /* Like the Python reference, each next address is HKDF(mk, salt=current recv address), so
        out-of-order reception (x2 before x1) desynchronises the A->B address chain for
        good. On a real PBB this cannot happen: message n+1 can only be located after
        decrypting message n. So only B->A addresses are checked from here on. */

@@ -28,8 +28,7 @@ final class NodeDirectoryTests: XCTestCase {
         XCTAssertEqual(directory.learned.map(\.hostPort), ["localhost:18001"])
 
         XCTAssertFalse(directory.learn(["localhost:9", "127.0.0.1:9", "[::1]:9", "0.0.0.0:9", "bad"], from: remote))
-        XCTAssertFalse(directory.learn(["localhost:9"], from: nil), "nor from a LAN phone")
-        XCTAssertTrue(directory.learn(["other.example.org:8000"], from: nil))
+        XCTAssertTrue(directory.learn(["other.example.org:8000"], from: remote))
     }
 
     func testBackoffGrowsAndIsCapped() {
@@ -109,17 +108,15 @@ final class PeerManagerTests: XCTestCase {
     }
 
     func testDefaultSeedAndMigrationOfTheOldNodeURL() throws {
-        let fresh = PeerManager(dag: quickBoard(), defaults: try makeDefaults(), enableLAN: false)
+        let fresh = PeerManager(dag: quickBoard(), defaults: try makeDefaults())
         XCTAssertEqual(fresh.seeds.map(\.id), ["https://localhost:18000"])
 
         let defaults = try makeDefaults()
         defaults.set("https://192.168.1.20:8000", forKey: "nodeURL")
-        let migrated = PeerManager(dag: quickBoard(), defaults: defaults, enableLAN: false)
+        let migrated = PeerManager(dag: quickBoard(), defaults: defaults)
         XCTAssertEqual(migrated.seeds.map(\.id), ["https://192.168.1.20:8000"])
         XCTAssertNil(defaults.string(forKey: "nodeURL"))
-        XCTAssertEqual(
-            PeerManager(dag: quickBoard(), defaults: defaults, enableLAN: false).nodeID, migrated.nodeID
-        )
+        XCTAssertEqual(PeerManager(dag: quickBoard(), defaults: defaults).nodeID, migrated.nodeID)
         XCTAssertThrowsError(try migrated.addSeed("http://nope:1"))
     }
 
@@ -131,11 +128,11 @@ final class PeerManagerTests: XCTestCase {
         let defaults = try makeDefaults()
         let board = DagStore(directory: nil)
         let transports: (URL) -> any NodeTransport = { $0.port == 18000 ? seed : other }
-        let peers = PeerManager(dag: board, defaults: defaults, enableLAN: false, makeTransport: transports)
+        let peers = PeerManager(dag: board, defaults: defaults, makeTransport: transports)
         peers.start()
         try await eventually("both nodes") { peers.reachableNodes == 2 }
         let registrations = await seed.registrations
-        XCTAssertEqual(registrations.first, Registration(addr: "none", node_id: peers.nodeID))
+        XCTAssertEqual(registrations.first, Registration(addr: "none", kind: "phone", node_id: peers.nodeID))
 
         await seed.setDown(true)
         let note = try await board.addLocal(content: "after the seed died", pubkey: testAddress, timestamp: 1)
@@ -146,7 +143,7 @@ final class PeerManagerTests: XCTestCase {
         peers.stop()
 
         // A relaunch remembers the learned node.
-        let relaunched = PeerManager(dag: board, defaults: defaults, enableLAN: false, makeTransport: transports)
+        let relaunched = PeerManager(dag: board, defaults: defaults, makeTransport: transports)
         XCTAssertEqual(relaunched.directory.learned.map(\.hostPort), ["localhost:18001"])
         XCTAssertNotNil(relaunched.seeds.first?.lastSuccess)
     }

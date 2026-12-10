@@ -1,6 +1,6 @@
 import XCTest
 
-/// Two-simulator test of the peer-to-peer network. `xat/scripts/e2e_p2p.sh` runs one
+/// Two-simulator test of the network of public nodes. `xat/scripts/e2e_p2p.sh` runs one
 /// method per simulator, both at once, and kills and restarts nodes between the steps.
 /// The two sides meet the script at checkpoints (files in `E2E_DIR`).
 /// They are skipped unless that script sets `E2E_DIR`.
@@ -16,10 +16,10 @@ final class EndToEndTests: XCTestCase {
     private var allNodes: [String] { [seed] + others }
     private let established = "Secure session established"
     private let fromInviter = [
-        "A1 all nodes up secret", "A2 seed node dead secret", "A3 only the lan secret", "A4 after relaunch secret",
+        "A1 all nodes up secret", "A2 seed node dead secret", "A3 no node at all secret", "A4 after relaunch secret",
     ]
     private let fromJoiner = [
-        "B1 hi through nodes secret", "B2 still flowing secret", "B3 phone to phone secret", "B4 back again secret",
+        "B1 hi through nodes secret", "B2 still flowing secret", "B3 waiting for a node secret", "B4 back again secret",
     ]
 
     override func setUp() async throws {
@@ -52,42 +52,38 @@ final class EndToEndTests: XCTestCase {
         send(fromInviter[0])
         expectText(fromJoiner[0])
         waitForSent()
-        peers("a", expecting: [seed: true, others[0]: true, others[1]: true], lan: true)
+        peers("a", expecting: [seed: true, others[0]: true, others[1]: true])
         shot("a-chat")
         checkpoint("a")
 
         // b) the seed is dead
-        peers("b", expecting: [seed: false, others[0]: true, others[1]: true], lan: true)
+        peers("b", expecting: [seed: false, others[0]: true, others[1]: true])
+        // Leaving the app stops the network; coming back must reconnect.
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 4)
+        app.activate()
+        XCTAssertTrue(app.staticTexts["End-to-end encrypted"].waitForExistence(timeout: 20))
         send(fromInviter[1])
         expectText(fromJoiner[1])
         waitForSent()
         shot("b-chat")
         checkpoint("b")
 
-        // c) every node is dead
-        peers("c", expecting: [seed: false, others[0]: false, others[1]: false], lan: true)
-        // Leaving the app stops the network; coming back must reconnect over the LAN.
-        XCUIDevice.shared.press(.home)
-        Thread.sleep(forTimeInterval: 4)
-        app.activate()
-        XCTAssertTrue(app.staticTexts["End-to-end encrypted"].waitForExistence(timeout: 20))
-        send(fromInviter[2])
-        expectText(fromJoiner[2])
+        // c) every node is dead: the message waits; one node comes back empty
+        sendWithNoNode(fromInviter[2])
+        checkpoint("offline")
+        expectText(fromJoiner[2], timeout: 240)
         waitForSent()
         shot("c-chat")
+        peers("c", expecting: [seed: false, others[0]: false, others[1]: true])
         checkpoint("c")
 
-        // d) one node comes back
-        peers("d", expecting: [seed: false, others[0]: false, others[1]: true], lan: true)
-        checkpoint("d")
-
-        // e) every node is dead and the contact relaunches
+        // d) the contact relaunches
         expectText(fromJoiner[3], timeout: 240)
         send(fromInviter[3])
         waitForSent()
-        shot("e-chat")
-        peers("e", expecting: [seed: false, others[0]: false, others[1]: false], lan: true)
-        checkpoint("e")
+        shot("d-chat")
+        checkpoint("d")
     }
 
     func testJoiner() throws {
@@ -116,7 +112,7 @@ final class EndToEndTests: XCTestCase {
         expectText(fromInviter[0], timeout: 240)
         send(fromJoiner[0])
         waitForSent()
-        peers("a", expecting: [seed: true, others[0]: true, others[1]: true], lan: true)
+        peers("a", expecting: [seed: true, others[0]: true, others[1]: true])
         shot("a-chat")
         checkpoint("a")
 
@@ -124,34 +120,43 @@ final class EndToEndTests: XCTestCase {
         expectText(fromInviter[1], timeout: 240)
         send(fromJoiner[1])
         waitForSent()
-        peers("b", expecting: [seed: false, others[0]: true, others[1]: true], lan: true)
+        peers("b", expecting: [seed: false, others[0]: true, others[1]: true])
         shot("b-chat")
         checkpoint("b")
 
         // c)
+        sendWithNoNode(fromJoiner[2])
+        checkpoint("offline")
         expectText(fromInviter[2], timeout: 240)
-        send(fromJoiner[2])
         waitForSent()
-        peers("c", expecting: [seed: false, others[0]: false, others[1]: false], lan: true)
         shot("c-chat")
+        peers("c", expecting: [seed: false, others[0]: false, others[1]: true])
         checkpoint("c")
 
-        // d)
-        peers("d", expecting: [seed: false, others[0]: false, others[1]: true], lan: true)
-        checkpoint("d")
-
-        // e) relaunch with every node down: history from disk, the contact found by Bonjour
+        // d) relaunch: history from disk, and the chat goes on through the node
         app.terminate()
         launch()
         openChat()
         for text in fromInviter.prefix(3) + fromJoiner.prefix(3) { expectText(text, timeout: 10) }
-        shot("e-history")
+        shot("d-history")
         send(fromJoiner[3])
         expectText(fromInviter[3], timeout: 90)
         waitForSent()
-        shot("e-chat")
-        peers("e", expecting: [seed: false, others[0]: false, others[1]: false], lan: true, bonjour: true)
-        checkpoint("e")
+        shot("d-chat")
+        peers("d", expecting: [seed: false, others[0]: false, others[1]: true])
+        checkpoint("d")
+    }
+
+    /// From a chat, once the script has killed every node: the message stays on the phone.
+    private func sendWithNoNode(_ text: String) {
+        peers("offline", expecting: [seed: false, others[0]: false, others[1]: false])
+        send(text)
+        Thread.sleep(forTimeInterval: 8)   // several sync rounds
+        XCTAssertTrue(
+            app.descendants(matching: .any).matching(identifier: "pending").firstMatch.exists,
+            "a message was marked sent without any node"
+        )
+        shot("offline-chat")
     }
 
     // MARK: - Meeting the script
@@ -201,21 +206,18 @@ final class EndToEndTests: XCTestCase {
 
     /// From a chat: waits on the peers screen for the expected state, captures it, and
     /// comes back to the chat.
-    private func peers(_ step: String, expecting nodes: [String: Bool], lan: Bool, bonjour: Bool = false) {
+    private func peers(_ step: String, expecting nodes: [String: Bool]) {
         leaveChat()
         openPeers()
         for node in allNodes { expectNode(node, reachable: nodes[node] ?? false) }
-        if lan {
-            let text = bonjour ? "found by Bonjour" : "connected"
-            expect(identifier: "lan-peer", labelContaining: text, timeout: 60)
-        }
         shot("\(step)-peers")
         closePeers()
         openChat()
     }
 
     private func expectNode(_ node: String, reachable: Bool) {
-        expect(identifier: "node \(node)", labelContaining: reachable ? "· reachable" : "unreachable", timeout: 90)
+        // Case matters: "Unreachable" doesn't contain "Reachable".
+        expect(identifier: "node \(node)", labelContaining: reachable ? "Reachable ·" : "Unreachable ·", timeout: 90)
     }
 
     private func expect(identifier: String, labelContaining text: String, timeout: TimeInterval) {
@@ -229,11 +231,6 @@ final class EndToEndTests: XCTestCase {
 
     private func launch() {
         app.launch()
-        // The local-network permission, should the simulator ask for it.
-        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
-        if alert.waitForExistence(timeout: 3) {
-            alert.buttons["Allow"].tap()
-        }
     }
 
     private func tapNewChat(_ item: String) {
@@ -300,12 +297,12 @@ final class EndToEndTests: XCTestCase {
         wait(for: [enabled], timeout: 15)
     }
 
-    /// Every message of mine is held by at least one peer.
+    /// Every message of mine is held by at least one node.
     private func waitForSent() {
         let unsent = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label == 'Sending' OR label == 'Pending' OR identifier == 'pending'"))
             .firstMatch
-        XCTAssertTrue(unsent.waitForNonExistence(timeout: 60), "a message is still waiting for a peer")
+        XCTAssertTrue(unsent.waitForNonExistence(timeout: 60), "a message is still waiting for a node")
         XCTAssertFalse(app.buttons["Not sent · Retry"].exists)
         XCTAssertTrue(app.images.matching(NSPredicate(format: "label == 'Sent'")).firstMatch.exists)
     }

@@ -13,11 +13,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Face ID can protect the key that encrypts your saved chats.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Used to exchange encrypted messages directly with phones, and to reach message nodes, on your local network.</string>
-	<key>NSBonjourServices</key>
-	<array>
-		<string>_xat._tcp</string>
-	</array>
+	<string>Used to reach P2P nodes on your local network.</string>
 	<!-- Queried by the jailbreak heuristics (Security/IntegrityChecks.swift). -->
 	<key>LSApplicationQueriesSchemes</key>
 	<array>

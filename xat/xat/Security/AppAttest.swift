@@ -3,7 +3,7 @@ import DeviceCheck
 import Foundation
 import Security
 
-// App Attest client API shape (spec §4.3). DESIGN-ONLY.
+// App Attest client API shape. DESIGN-ONLY.
 //
 // Status: this file compiles into the `xat` target but nothing calls it. There is no gate,
 // no network request, and no runtime behaviour change. It exists so the client side of the
@@ -17,8 +17,9 @@ import Security
 //      RP ID hash the server checks is SHA-256("<TeamID>.<bundleID>").
 //   3. A physical device. `DCAppAttestService.shared.isSupported` is false on the Simulator,
 //      so every call below fails there with `.unsupported`.
-//   4. A server verifier on the node (see docs/app-attest-design.md). Nothing produced here is
-//      trustworthy until the server checks the attestation chain and the assertion signature.
+//   4. A server verifier on the node (design in docs/security-guidance, "Patching: App
+//      Attest"). Nothing produced here is trustworthy until the server checks the attestation
+//      chain and the assertion signature.
 //
 // Flow: generateKey → attestKey(server challenge) → POST attestation to the server → for each
 // protected request, generateAssertion(server challenge + request body) → send the assertion

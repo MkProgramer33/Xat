@@ -13,7 +13,6 @@
 \node[comp, minimum width=34mm] (csess) at (0,-3.2) {CSecureSession\\\scriptsize libe2ee ratchet};
 \node[comp, minimum width=34mm] (dag) at (4.6,-1.5) {DagStore (actor)\\\scriptsize libe2ee DAG};
 \node[comp, minimum width=34mm] (peer) at (4.6,0) {PeerManager\\\scriptsize pins, node sync};
-\node[comp, minimum width=34mm] (lan) at (4.6,-3.2) {LANService\\\scriptsize Bonjour, TCP};
 \node[comp, minimum width=34mm] (sec) at (0,-4.9) {SecureStore\\\scriptsize envelope encryption};
 \node[comp, minimum width=34mm] (integ) at (4.6,-4.9) {SecurityPolicy\\\scriptsize integrity checks};
 % Hardware and storage
@@ -22,7 +21,6 @@
 % Outside
 \node[ext, minimum width=30mm] (node1) at (11,0) {Public node A\\\scriptsize Flask, HTTPS};
 \node[ext, minimum width=30mm] (node2) at (11,-1.8) {Public node B};
-\node[ext, minimum width=30mm] (phone2) at (11,-3.6) {Other phone\\\scriptsize same LAN};
 \node[ext, minimum width=30mm] (oob) at (11,-5.8) {Out-of-band channel\\\scriptsize QR, paste, share};
 \node[ext, minimum width=30mm] (contact) at (11,-7.3) {Contact};
 % Links
@@ -30,7 +28,6 @@
 \draw[link] (chat) -- (csess);
 \draw[link] (chat) -- (dag);
 \draw[link] (peer) -- (dag);
-\draw[link] (lan) -- (dag);
 \draw[msg] (chat.west) -- ++(-0.6,0) |- (sec.west);
 \draw[msg] (dag.south west) -- (sec.north east);
 \draw[link] (sec) -- (se);
@@ -38,26 +35,23 @@
 \draw[link] (peer) -- node[lbl,above] {HTTPS, pinned key} (node1);
 \draw[link] (peer.east) -- (node2.west);
 \draw[link] (node1) -- node[lbl,right] {replicate} (node2);
-\draw[link] (lan.east) -- node[lbl,above,pos=0.62] {plain TCP} (phone2.west);
 \draw[msg, dashed] (ui.north) -- ++(0,0.9) -| ($(node1.east)+(0.8,0)$) |- (oob.east);
 \draw[msg, dashed] (oob) -- (contact);
 % Boundaries
 \begin{scope}[on background layer]
-\node[boundary, fit=(ui)(chat)(csess)(dag)(peer)(lan)(sec)(integ)] (b1) {};
+\node[boundary, fit=(ui)(chat)(csess)(dag)(peer)(sec)(integ)] (b1) {};
 \node[boundary, fit=(se)] (b2) {};
 \node[boundary, fit=(disk)] (b3) {};
 \node[boundary, fit=(node1)(node2)] (b4) {};
-\node[boundary, fit=(phone2)] (b5) {};
 \end{scope}
 \node[blabel, anchor=south east] at (b1.north east) {TB1 app process (iOS sandbox)};
 \node[blabel, anchor=north] at (b2.south) {TB2 enclave};
 \node[blabel, anchor=north] at (b3.south) {TB3 persistent storage};
 \node[blabel, anchor=south] at (b4.north) {TB4 node hosts};
-\node[blabel, anchor=north] at (b5.south) {TB5 local network};
 \end{tikzpicture}}
 \caption{Components of one phone, the peers it talks to, and the trust boundaries. The
 dashed path is the invite, which leaves the app through a channel the user chooses
-(boundary TB6).}
+(boundary TB5).}
 \label{fig:arch}
 \end{figure}
 
@@ -76,9 +70,7 @@ holds the enclave key blob; \texttt{UserDefaults} is plain text. \\
 TB4 & Node hosts (untrusted for confidentiality and integrity) & Notes, registrations
 and peer lists. Transport is HTTPS held to a pinned public key. Content is end-to-end
 protected; node-supplied data is validated. \\
-TB5 & Local network (hostile) & Notes, node addresses and node IDs over unauthenticated
-plain TCP. Notes are validated; nothing else is trusted for confidentiality. \\
-TB6 & Invite channel (outside the app) & The invite, containing the session's initial
+TB5 & Invite channel (outside the app) & The invite, containing the session's initial
 secrets. Its protection is entirely the user's responsibility. \\
 \bottomrule
 \end{longtable}
@@ -104,8 +96,6 @@ session. \code{CryptoProvider} selects the C engine (there is no other engine). 
 persists it. \\
 \code{xat/Networking/} & \code{PeerManager}, \code{NodeDirectory}, \code{NodeSync},
 \code{NodeClient}, \code{NodeTrustDelegate}. \\
-\code{xat/LAN/} & Bonjour service, frame codec, reconciliation logic, local address
-filtering. \\
 \code{xat/Security/} & \code{NodePinning}, \code{SecureStore}, \code{IntegrityChecks},
 \code{SecurityPolicy}, \code{AppAttest} (not called). \\
 \code{dag/main.py}, \code{p2p.py}, \code{identity.py}, \code{dag.py},
@@ -117,6 +107,10 @@ and note model. \\
 The app has no server-side component of its own beyond the public nodes, which are
 peers with no authority: they can neither read messages nor forge them, but they can
 withhold, delay, observe and flood.
+
+Phones are full DAG peers for the data (each holds the board, mines and validates) but
+not network-reachable peers: they listen on no port, and every exchange between two
+phones goes through a node (Section~\ref{sec:phone-peers}).
 
 The four following sections describe the security schemes, each with its steps, the
 reason it is secure under stated conditions, and its limitations.

@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# End-to-end test of the peer-to-peer network: three Python nodes, two iOS simulators
-# whose only seed is https://localhost:18000 (the app's default), and the real UI.
+# End-to-end test of the network: three Python nodes, two iOS simulators whose only seed is
+# https://localhost:18000 (the app's default), and the real UI.
 #
 #   a) pair by invite and exchange messages with every node up
 #   b) kill the seed node: messages flow through the nodes learned by peer exchange
-#   c) kill every node: messages flow between the phones over the LAN (Bonjour)
-#   d) restart one node: the phones push it everything it missed
-#   e) relaunch one app with every node down: history persists, LAN messages still flow
+#   c) kill every node: new messages stay pending on the phones; restart one node, empty:
+#      it catches up from the phones and the messages are delivered
+#   d) relaunch one app (that node still up): history persists, messages still flow;
+#      then the seed returns, empty, and gets the whole conversation
 #
 #   xat/scripts/e2e_p2p.sh [output-dir]      (default: xat/build/e2e_p2p)
 #
 # Environment: SIM_A, SIM_B   simulator names (default: "iPhone 17", "iPhone 17 Pro")
+#              DERIVED_DATA   Xcode derived data directory (default: a temporary one)
 #
 # Ports 18000-18002 must be free. Port 8000 is never touched.
 # WARNING: removes the xat app (with its chats and settings) from both simulators first.
@@ -27,6 +29,7 @@ PORTS="18000 18001 18002"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/xat-p2p.XXXXXX")"
+DD="${DERIVED_DATA:-$WORK/dd}"
 BOOTED=()
 SUMMARY="$OUT/p2p_summary.txt"
 : >"$SUMMARY"
@@ -96,10 +99,10 @@ done
 
 log "building once for the simulator"
 xcodebuild build-for-testing -project "$XAT/xat.xcodeproj" -scheme xatE2E \
-  -destination 'generic/platform=iOS Simulator' -derivedDataPath "$WORK/dd" -quiet >"$OUT/p2p_build.log" 2>&1 \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DD" -quiet >"$OUT/p2p_build.log" 2>&1 \
   || { tail -40 "$OUT/p2p_build.log"; exit 1; }
-XCTESTRUN="$(find "$WORK/dd/Build/Products" -name '*.xctestrun' | head -1)"
-APP="$WORK/dd/Build/Products/Debug-iphonesimulator/xat.app"
+XCTESTRUN="$(ls -t "$DD"/Build/Products/xatE2E_*.xctestrun | head -1)"
+APP="$DD/Build/Products/Debug-iphonesimulator/xat.app"
 
 log "booting $SIM_A (A=$A) and $SIM_B (B=$B)"
 for device in "$A" "$B"; do
@@ -198,7 +201,8 @@ for port in $PORTS; do expect_notes a "$port" 3; done
 for port in $PORTS; do
   curl -ks "https://localhost:$port/peers" | python3 -I -m json.tool >"$OUT/p2p_peers_a_$port.json"
 done
-say "phones registered at node 18000: $(grep -c '"phone"' "$OUT/p2p_peers_a_18000.json" || true)"
+grep -q '"phone"' "$OUT"/p2p_peers_a_*.json && die "a node publishes its phones"
+say "phones registered at node 18000: $(grep -c 'new phone peer' "$OUT/p2p_node_18000.log" || true) (none listed in /peers)"
 
 log "b) killing the seed node 18000"
 stop_node 18000
@@ -211,40 +215,39 @@ log "c) killing every node"
 stop_node 18001
 stop_node 18002
 release b
-meet c
-for port in $PORTS; do up "$port" && die "node $port is up during step c"; done
-say "no node answered during step c: messages A3/B3 went phone to phone"
+meet offline
+for port in $PORTS; do up "$port" && die "node $port is up while the phones are offline"; done
+say "no node answered: A3/B3 were written and stayed pending on the phones"
 
-log "d) restarting node 18002 alone (empty board, nobody to replicate from)"
+log "c) restarting node 18002 alone (empty board, nobody to replicate from)"
 start_node 18002
-release c
-meet d
-expect_notes d 18002 7
-LATE="$(comm -13 <(hashes_in "$OUT/p2p_getnotesjson_b_18002.json") <(hashes_in "$OUT/p2p_getnotesjson_d_18002.json") | wc -l | tr -d ' ')"
-[ "$LATE" = 2 ] || die "expected the 2 notes created while the node was down, found $LATE"
+release offline
+meet c
+expect_notes c 18002 7
+LATE="$(comm -13 <(hashes_in "$OUT/p2p_getnotesjson_b_18002.json") <(hashes_in "$OUT/p2p_getnotesjson_c_18002.json") | wc -l | tr -d ' ')"
+[ "$LATE" = 2 ] || die "expected the 2 notes created while no node was up, found $LATE"
 say "node 18002 now has the $LATE notes created while every node was down"
 if awk '/^=== start/{part=""} {part=part"\n"$0} END{print part}' "$OUT/p2p_node_18002.log" | grep -q "replicated"; then
   die "node 18002 replicated from another node"
 fi
 say "its log shows no node-to-node replication: the phones pushed the notes"
 
-log "e) killing node 18002 again; B relaunches with every node down"
-stop_node 18002
-release d
-meet e
-for port in $PORTS; do up "$port" && die "node $port is up during step e"; done
-say "no node answered during step e"
+log "d) B relaunches with node 18002 up"
+release c
+meet d
+expect_notes d 18002 9
 
-log "epilogue: node 18000 returns and receives the whole conversation"
+log "d) node 18000 returns, empty, and receives the whole conversation"
 start_node 18000
-expect_notes e 18000 9
-release e
+expect_notes d 18000 9
+release d
 
 RESULT=0
 wait "$PID_A" || RESULT=1
 wait "$PID_B" || RESULT=1
 kill "$SHOTS" 2>/dev/null || true
 stop_node 18000
+stop_node 18002
 for device in "$A" "$B"; do
   xcrun simctl spawn "$device" log show --start "$STARTED" --info --style compact \
     --predicate 'subsystem == "kalokagathia.xat"' >"$OUT/p2p_applog_$([ "$device" = "$A" ] && echo A || echo B).log" 2>/dev/null || true

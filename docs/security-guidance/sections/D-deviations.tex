@@ -1,80 +1,28 @@
-\chapter{Deviations between documents and code}
+\chapter{Documentation notes and unverified claims}
 \label{app:deviations}
 
-Where they differ, this guidance follows the code. \code{RUNNING.md}'s ``Known
-limitations'' section was brought into line with this document; the other documents were
-left unchanged.
+\section*{Differences between source comments and behaviour}
+
+Version 1.0 listed eighteen differences (D1 to D18) between design documents or README
+files and the code. The design documents are no longer part of the repository and the
+README files were corrected in this version, so those entries were dropped. The two that
+concern comments still in the source remain, with their original numbers.
 
 \begin{longtable}{@{}L{0.07}L{0.37}L{0.47}@{}}
 \toprule
-\textbf{No.} & \textbf{Document says} & \textbf{Code does} \\
-\midrule
-\endfirsthead
-\toprule
-\textbf{No.} & \textbf{Document says} & \textbf{Code does} \\
+\textbf{No.} & \textbf{Comment says} & \textbf{Code does} \\
 \midrule
 \endhead
-\bottomrule
-\endfoot
-\multicolumn{3}{@{}l}{\emph{docs/phase2-security-spec.md}} \\
+\multicolumn{3}{@{}l}{\emph{E2EE/fingerprinting/fingerprint.py}} \\
 \midrule
-D1 & Status ``draft for approval'', nothing implemented. & Pinning, integrity checks,
-hardening, storage encryption and the App Attest stub are committed. \\
-D2 & Anti-attach in a C shim. & Swift code resolving \texttt{ptrace} with
-\texttt{dlsym}; no new C target. \\
-D3 & Detect a broken code signature. & Only bundle identifier and the team in an
-embedded profile; no signature verification. \\
-D4 & Release may refuse the key or wipe the session. & Default is warn. Strict mode (not
-enabled) locks the store and drops references; nothing is wiped or deleted. \\
-D5 & \texttt{SecKeyCreateRandomKey}, ECIES, \texttt{biometryCurrentSet} or passcode. &
-CryptoKit enclave key, ECDH, HKDF, AES-GCM; optional \texttt{userPresence}, off. \\
-D6 & Securely delete the plaintext. & Best-effort overwrite after atomic replacement. \\
-D7 & Metadata asset: ``which addresses a phone reads''. & The app downloads the whole
-board, so downloads do not reveal it; uploads are the larger leak. \\
-\midrule
-\multicolumn{3}{@{}l}{\emph{xat/Config/HARDENING.md}} \\
-\midrule
-D8 & No \texttt{\#if DEBUG} code in the app. & True when written; two blocks were added
-later in \code{SecurityPolicy.swift} (policy selection, no test hooks). \\
-D9 & Binary size and symbol counts. & Measured before the other measures; re-measured in
-Section~\ref{sec:m-hardening}. \\
-\midrule
-\multicolumn{3}{@{}l}{\emph{E2EE/libe2ee (README and header comments)}} \\
-\midrule
-D10 & Secure Enclave wrapping is future work, via \texttt{SecKey} ECIES, in the
-Keychain. & Implemented in the app with CryptoKit; the sealed state is in a file, the
-key blob in the Keychain. \\
-D11 & Anyone who sees the invite can read the conversation (also \code{RUNNING.md},
-pairing section). & A passive holder cannot decrypt bodies but can open the first
-chains' headers; an active holder can take over or relay the pairing. \\
-D12 & Out-of-order reading of the address chain cannot happen on a real board. & It can,
-if somebody re-posts a later note (\wref{01}). \\
-D13 & Commit the send address only after the POST succeeds. & The app commits after the
-note is on its own board; delivery to peers follows. \\
-D14 & Python does not validate notes; \texttt{/addnote} does not check \texttt{to}. &
-Python now validates types, sizes and proof of work (\code{parse_note},
-\code{accept_note}). Rules still differ (Section~\ref{sec:communication}). \\
-\midrule
-\multicolumn{3}{@{}l}{\emph{E2EE/dag/README.md and fingerprinting comments}} \\
-\midrule
-D15 & ``Running the node'' section: temporary (\texttt{adhoc}) certificate;
-\code{fingerprint.py} offers it. & \code{main.py} uses the persistent identity;
+D15 & The server uses a temporary (\texttt{adhoc}) certificate from
+\code{ssl_context()}. & \code{main.py} uses the persistent identity;
 \code{ssl_context()} is unused. \\
-D16 & \code{fingerprint.py}: a fixed 32-byte DH key leads each ciphertext. & Not in
-header-encryption mode: the header is encrypted. Browser-like TLS fingerprints apply
-to the Python HTTP client only, not to the app. \\
-\midrule
-\multicolumn{3}{@{}l}{\emph{docs/app-attest-design.md}} \\
-\midrule
-D17 & Gate \texttt{/putnotes} and \texttt{/getnotesbyhash}. & The node also offers
-\texttt{/addnote} and \texttt{/getnotesjson} without a gate, and uses
-\texttt{/getnotesbyhash} between nodes; the design needs to cover these. \\
-\midrule
-\multicolumn{3}{@{}l}{\emph{RUNNING.md (before this revision)}} \\
-\midrule
-D18 & Storage is not wrapped by a Secure Enclave key; history and invite unencrypted
-beyond file protection. & Both files are sealed with the envelope of
-Section~\ref{sec:m-storage}. \\
+D16 & A fixed 32-byte DH key leads each ciphertext; without out-of-band distribution
+nothing can be pinned. & In header-encryption mode the header is encrypted. Nodes do
+check each other's pins, on a separate connection (\wref{10}). The browser-like TLS
+fingerprint applies to the Python HTTP client only, not to the app. \\
+\bottomrule
 \end{longtable}
 
 \section*{Claims that could not be verified}
@@ -84,11 +32,12 @@ Section~\ref{sec:m-storage}. \\
   the key derivation, not demonstrated by a test.
 \item Behaviour of Apple components: enclave and Keychain guarantees, Data Protection,
   backup contents, app-switcher snapshots, internal wiping by CryptoKit, FIPS status.
-\item Conformance to the Double Ratchet specification beyond agreement with the Python
-  reference and the reviewed code paths.
+\item Conformance to the Double Ratchet specification beyond the unit tests, the reviewed
+  code paths and the agreement with the Python reference observed for version 1.0.
 \item The Apple Platform Security guide page could not be retrieved; the App Attest
-  protocol details in the design document were not re-checked against Apple's text
+  protocol steps of Section~\ref{sec:m-attest} were not re-checked against Apple's text
   beyond the two article titles.
+\item The platform constraints of Section~\ref{sec:phone-peers}.
 \item Everything listed as not tested in Appendix~\ref{app:evidence}, and the
   device-level effect of \wref{07}, \wref{09} and \wref{11}.
 \end{itemize}

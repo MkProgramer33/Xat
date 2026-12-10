@@ -2,8 +2,8 @@ import Foundation
 import Observation
 import os
 
-/// Keeps this phone's board in step with the network: every reachable public node, and
-/// other phones on the LAN. Phones only dial out; nodes never connect to them.
+/// Keeps this phone's board in step with the network: every reachable public node. Phones
+/// only dial out: nodes never connect to them, and phones don't connect to each other.
 @Observable
 final class PeerManager {
     static let defaultSeed = "https://localhost:18000"
@@ -16,7 +16,6 @@ final class PeerManager {
     private static let legacyNodeKey = "nodeURL"
 
     private(set) var directory: NodeDirectory
-    private(set) var lan = LANSnapshot()
     /// Random, persistent identifier of this installation.
     let nodeID: String
 
@@ -24,13 +23,10 @@ final class PeerManager {
     @ObservationIgnored private let defaults: UserDefaults
     /// Builds a connection to a node that accepts only the given pin (nil: first contact).
     @ObservationIgnored private let makeTransport: (URL, String?) -> any NodeTransport
-    @ObservationIgnored private let lanService: LANService?
     @ObservationIgnored private var transports: [String: any NodeTransport] = [:]
     @ObservationIgnored private var syncStates: [String: NodeSync.State] = [:]
     @ObservationIgnored private var contacts: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var loop: Task<Void, Never>?
-    @ObservationIgnored private var lanEvents: Task<Void, Never>?
-    @ObservationIgnored private var lanControl: Task<Void, Never>?
     @ObservationIgnored private let log = Logger(subsystem: "kalokagathia.xat", category: "peers")
 
     /// Tests replace the network with `makeTransport`, or with `makePinnedTransport` if the
@@ -38,7 +34,6 @@ final class PeerManager {
     init(
         dag: DagStore,
         defaults: UserDefaults = .standard,
-        enableLAN: Bool = true,
         makeTransport: ((URL) -> any NodeTransport)? = nil,
         makePinnedTransport: ((URL, String?) -> any NodeTransport)? = nil
     ) {
@@ -60,7 +55,6 @@ final class PeerManager {
             defaults.set(nodeID, forKey: Self.nodeIDKey)
         }
         self.nodeID = nodeID
-        lanService = enableLAN ? LANService(nodeID: nodeID, dag: dag) : nil
 
         var seeds = defaults.stringArray(forKey: Self.seedsKey)
         if seeds == nil, let old = defaults.string(forKey: Self.legacyNodeKey) {
@@ -90,7 +84,6 @@ final class PeerManager {
     func start() {
         guard loop == nil else { return }
         directory.resetBackoff()
-        startLAN()
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 self?.contactDueNodes()
@@ -105,7 +98,6 @@ final class PeerManager {
         loop = nil
         contacts.values.forEach { $0.cancel() }
         contacts = [:]
-        stopLAN()
         saveNodes()
     }
 
@@ -129,16 +121,14 @@ final class PeerManager {
             let transport = try await pinnedTransport(for: record)
             var registered = false
             if record.lastRegistration.map({ Date().timeIntervalSince($0) >= Self.registerInterval }) ?? true {
-                let list = try await transport.register(
-                    Registration(addr: lan.address ?? "none", node_id: nodeID)
-                )
+                let list = try await transport.register(Registration(node_id: nodeID))
                 try Task.checkCancellation()
                 directory.confirmPin(id, at: Date())
                 learn(list.peers, from: record.url)
                 registered = true
             }
             let outcome = try await NodeSync.round(
-                node: record.hostPort, transport: transport, dag: dag,
+                transport: transport, dag: dag,
                 state: syncStates[id] ?? NodeSync.State()
             )
             try Task.checkCancellation()
@@ -150,7 +140,6 @@ final class PeerManager {
             if firstSuccess || registered { saveNodes() }
             if firstSuccess {
                 log.info("Node \(record.hostPort, privacy: .public) reachable")
-                shareNodes()
             }
         } catch {
             guard !Task.isCancelled, directory.records[id] != nil else { return }
@@ -193,7 +182,7 @@ final class PeerManager {
         return transport
     }
 
-    /// Merges a node's peer list: nodes to sync with, phones to try on the LAN.
+    /// Merges a node's peer list into the nodes to sync with.
     private func learn(_ peers: [PeerInfo], from source: URL) {
         let nodes = peers.filter { $0.kind == "node" }
         let added = directory.learn(nodes.map(\.addr), from: source)
@@ -207,14 +196,6 @@ final class PeerManager {
             pinned = true
         }
         if added || pinned { saveNodes() }
-        if added { shareNodes() }
-        var phones: [String: String] = [:]
-        for peer in peers where peer.kind == "phone" && peer.node_id != nodeID && peer.addr != "none" {
-            phones[peer.node_id] = peer.addr
-        }
-        if let lanService, !phones.isEmpty {
-            Task { await lanService.offerDirect(phones) }
-        }
     }
 
     // MARK: - Settings
@@ -249,7 +230,6 @@ final class PeerManager {
         directory.forget(id)
         drop(id)
         saveNodes()
-        shareNodes()
     }
 
     private func setSeeds(_ urls: [URL]) {
@@ -263,7 +243,6 @@ final class PeerManager {
     private func saveSeeds() {
         defaults.set(seeds.map(\.id), forKey: Self.seedsKey)
         saveNodes()
-        shareNodes()
     }
 
     private func drop(_ id: String) {
@@ -274,55 +253,5 @@ final class PeerManager {
 
     private func saveNodes() {
         defaults.set(try? JSONEncoder().encode(directory.sorted), forKey: Self.knownKey)
-    }
-
-    // MARK: - LAN
-
-    private func startLAN() {
-        guard let lanService else { return }
-        lanEvents = Task { [weak self] in
-            for await event in await lanService.events() {
-                self?.handle(event)
-            }
-        }
-        controlLAN { await lanService.start() }
-        shareNodes()
-    }
-
-    private func stopLAN() {
-        guard let lanService else { return }
-        lanEvents?.cancel()
-        lanEvents = nil
-        controlLAN { await lanService.stop() }
-        lan = LANSnapshot()
-    }
-
-    /// Runs start and stop requests one after another.
-    private func controlLAN(_ action: @escaping @Sendable () async -> Void) {
-        let previous = lanControl
-        lanControl = Task {
-            await previous?.value
-            await action()
-        }
-    }
-
-    private func handle(_ event: LANEvent) {
-        switch event {
-        case .status(let snapshot):
-            if snapshot.address != lan.address { directory.resetRegistrations() }
-            lan = snapshot
-        case .nodes(let addresses):
-            if directory.learn(addresses, from: nil) {
-                saveNodes()
-                shareNodes()
-            }
-        }
-    }
-
-    /// Tells LAN peers which public nodes we know.
-    private func shareNodes() {
-        guard let lanService else { return }
-        let nodes = directory.sorted.filter { $0.isSeed || $0.lastSuccess != nil }.map(\.hostPort)
-        Task { await lanService.setNodes(nodes) }
     }
 }

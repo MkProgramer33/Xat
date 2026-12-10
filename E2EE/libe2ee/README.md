@@ -1,19 +1,14 @@
 # libe2ee
 
-A C port of the TFG Python E2EE client crypto. It contains the Double Ratchet
-(Signal spec rev. 4, **header-encryption variant**), the PBB (Public Bulletin Board)
-address chain and Padmé padding. It is **byte-compatible** with:
+The C core of the TFG chat. It contains the Double Ratchet (Signal spec rev. 4,
+**header-encryption variant**), the PBB (Public Bulletin Board) address chain, Padmé
+padding and a peer's copy of the bulletin-board DAG. It is used by the iOS app in `xat/`.
 
-| Python reference | What it covers |
-|---|---|
-| `E2EE/protocol/protocol.py` | `DoubleRatchet` with `header_encryption=True`, KDFs, header/message AEAD, `derive_next_address` |
-| `E2EE/protocol/main.py` | bootstrap: `K_addr`, A→B / B→A addresses |
-| `E2EE/fingerprinting/fingerprint.py` | Padmé `_pad` / `_unpad` |
-| `E2EE/middleware/middleware.py` | order of operations: pad → encrypt; commit the send address only after the POST succeeds |
-| `E2EE/dag/note.py`, `E2EE/dag/dag.py` | the PBB DAG: note canonical bytes + hash, proof of work, k=2 tip selection (see [DAG](#dag-bulletin-board-core-e2ee_dagh)) |
-
-`tests/interop_test.py` and `tests/dag_interop_test.py` check the compatibility in both
-directions against the Python code.
+| Compatible with | What it covers | How it is checked |
+|---|---|---|
+| `E2EE/dag/note.py`, `E2EE/dag/dag.py` | the PBB DAG: note canonical bytes + hash, proof of work, k=2 tip selection (see [DAG](#dag-bulletin-board-core-e2ee_dagh)) | `tests/dag_interop_test.py`, in both directions |
+| `E2EE/fingerprinting/fingerprint.py` | Padmé `_pad` / `_unpad` | size vectors in `tests/test_e2ee.c` |
+| The TFG's Python reference ratchet | `DoubleRatchet` with `header_encryption=True`, KDFs, AEAD, bootstrap and next addresses | byte-compatible; its interop test is kept with that code, outside this repository |
 
 > **Not audited.** This is a student/research implementation. Do not rely on it for
 > high-risk use without an independent review.
@@ -35,7 +30,6 @@ src/e2ee_internal.h       internal declarations (not part of the API)
 third_party/monocypher/   Monocypher 4.0.2, official release, unmodified (+ LICENCE.md)
 tests/test_e2ee.c         C unit tests (ratchet)
 tests/test_dag.c          C unit tests (DAG)
-tests/interop_test.py     Python <-> C ratchet interop (ctypes on build/libe2ee.dylib)
 tests/dag_interop_test.py Python <-> C DAG interop (imports E2EE/dag/*.py by path)
 tests/swift/              XCTest smoke tests (`import E2EECore`, ratchet + DAG)
 Makefile, Package.swift, build_xcframework.sh
@@ -54,7 +48,6 @@ make                 # build/libe2ee.a + build/libe2ee.dylib  (-Wall -Wextra -We
 make test            # C unit tests (test_e2ee + test_dag)
 make test-asan       # same tests under AddressSanitizer + UBSan
 make test-leaks      # leaks(1) check (LeakSanitizer is unsupported on macOS)
-make interop         # creates .venv (pip install cryptography) and runs tests/interop_test.py
 make dag-interop     # tests/dag_interop_test.py with E2EE/.venv (falls back to python3 + stubs)
 swift build && swift test               # SwiftPM C target "E2EECore" + XCTest smoke test
 xcodebuild -scheme E2EECore -destination 'generic/platform=iOS Simulator' build
@@ -86,8 +79,9 @@ Run `swift package clean` or *Product › Clean Build Folder* to fix it.
   first "hello".
 * **Sending.** `e2ee_encrypt` pads the plaintext, encrypts it at the *current* send address and advances the ratchet.
   It returns `address_used` (where to POST the note) and `next_address`. Call
-  `e2ee_commit_send(s, next_address)` only after the POST succeeds, as `middleware.post` does.
-  If the POST fails and the app does not commit, the next message is written to the same address.
+  `e2ee_commit_send(s, next_address)` once the note is stored or posted (the app commits when
+  the note is on its own board, from which it is later pushed to the nodes).
+  If posting fails and the app does not commit, the next message is written to the same address.
   That message still decrypts, because its header carries a higher `n` and the
   receiver keeps the skipped key. The app is responsible for retrying.
 * **Receiving.** `e2ee_decrypt` decrypts a note read at the *current* receive address,
@@ -99,7 +93,7 @@ Run `swift package clean` or *Product › Clean Build Folder* to fix it.
 * **Persistence.** `e2ee_session_serialize` / `e2ee_session_deserialize` save and restore the full state,
   including skipped keys (format below).
   The serialized blob contains **every secret**: store it only in the Keychain or encrypted.
-* **Thread safety.** None. Serialize all calls on one session (the Python middleware uses a lock).
+* **Thread safety.** None. Serialize all calls on one session (the app wraps each one in a lock).
 
 Error codes: `ARG` bad argument; `AUTH` the header could not be decrypted under any known
 header key, or a MAC/padding check failed; `NOMEM`; `STATE` wrong state, e.g. Bob before his first receive;
@@ -115,7 +109,7 @@ All integers are big-endian.
 **Invite** (`E2EE_INVITE_LEN` = 129 bytes, sent out of band, e.g. as a QR code):
 `0x01 || SK(32) || HKa(32) || NHKb(32) || bob_pub(32)`
 
-**Bootstrap addresses** (`main.py`; `salt=None` means 32 zero bytes):
+**Bootstrap addresses** (`salt=None` means 32 zero bytes):
 ```
 K_addr = HKDF(ikm=SK,     salt=None, info="PBB Protocol Address Key",    L=32)
 A->B   = HKDF(ikm=K_addr, salt=None, info="PBB Protocol Address A to B", L=32)
@@ -163,44 +157,36 @@ flags: bit0 DHr, bit1 CKs, bit2 CKr, bit3 HKs, bit4 HKr, bit5 NHKs, bit6 NHKr
 `DHs_pub` is recomputed on load. Unknown versions or flags, a wrong length or a
 checksum mismatch give `E2EE_ERR_FORMAT`.
 
-## Behaviour of the Python reference, and how the port handles it
+## Differences from the Python reference
 
-1. **Decryption in `protocol.py` was not transactional** (fixed in the Python reference by
-   commit `dab1093`, which snapshots and restores the state; the text below describes the
-   earlier behaviour). `_decrypt_he` advanced `CKr`/`Nr`,
-   stored skipped keys and performed the DH ratchet **before** the MAC was checked, and
-   `_try_skipped_he` deleted the skipped key **before** decrypting. Notes at a PBB address are
-   public, and `/addnote` accepts any `to`. So any participant could copy the encrypted header of
-   a genuine note and post it at the same address with a garbage ciphertext. A receiver that
-   processed the junk note first consumed the message key, so the genuine note then failed, and
-   the middleware retried the junk note on every poll, pushing the chain further out of sync.
-   A replayed old note whose header still decrypted under `HKr` had the same effect. This was a
-   denial-of-service bug, not a confidentiality bug. The **C port has the same protection**
-   (snapshot/rollback) **with no wire change**: a junk note returns `E2EE_ERR_AUTH` and leaves
-   the state intact. **App requirement:** try every note found at the current receive address
-   until one decrypts, as `inbox_for` does, rather than only the first.
+The reference ratchet is not part of this repository. These notes record why the C code
+behaves as it does.
+
+1. **Decryption is transactional.** Notes at a PBB address are public and anyone can post to
+   any address. A receiver that advances its ratchet before verifying the MAC can be
+   desynchronised by a copied header with a junk body (the early Python reference could).
+   `e2ee_decrypt` works on a copy of the state and commits only on success: a junk note
+   returns `E2EE_ERR_AUTH` and leaves the session intact. **App requirement:** try every note
+   found at the current receive address until one decrypts, not only the first.
 2. **The address chain assumes in-order reading.** `next_address = HKDF(mk, salt=current recv address)`.
    If a message is decrypted out of order from skipped keys, the receiver derives a
-   next address that the sender never used. That direction's PBB address chain then stays
-   out of sync. On a real PBB this cannot happen, because message n+1 can only be found after
-   decrypting message n. Skipped keys therefore only matter when the transport reorders
-   messages, or when a sender re-encrypts at an uncommitted address. The C port mirrors Python
-   exactly (`tests/test_e2ee.c` `test_serialize` documents it).
-3. **Python allows an unbounded number of skipped keys across chains.** The C port caps the total at 2000, as described above.
-4. **Header parsing.** Python's `hdecrypt` accepts encrypted headers of any length.
-   Its `Header.deserialize` does not check the 40-byte length. The C port accepts
-   only 96-byte encrypted headers that decrypt to exactly 40 bytes. Python always produces
-   that shape, so nothing changes for real traffic.
-5. **Counter overflow.** Python raises `OverflowError` when `n` or `pn` passes 2³²−1. C returns `E2EE_ERR_STATE`.
-6. **Unrelated to HE mode:** basic (non-HE) mode decryption was broken in Python (a signature
-   mismatch in `_decrypt_basic`, also fixed by `dab1093`). It is not used and is not ported. `DoubleRatchet.retrieve_address` derives from `CKs`
-   rather than a message key and is never called. It is not ported.
+   next address that the sender never used, and that direction stays out of sync. With honest
+   posting this cannot happen, because message n+1 can only be found after decrypting
+   message n. **It can happen if somebody re-posts a later genuine note at the address being
+   watched** (Security Guidance, W-01; not yet fixed). Skipped keys only matter when the
+   transport reorders messages, or when a sender re-encrypts at an uncommitted address
+   (`tests/test_e2ee.c` `test_serialize` documents it).
+3. **Skipped keys are capped** at 2000 in total; the reference has no total cap.
+4. **Header parsing** is strict: only 96-byte encrypted headers that decrypt to exactly 40
+   bytes are accepted.
+5. **Counter overflow** (`n` or `pn` past 2³²−1) returns `E2EE_ERR_STATE`.
+6. Only the header-encryption mode is ported.
 
 ## DAG bulletin-board core (`e2ee_dag.h`)
 
-Each iPhone is a peer: it keeps its own copy of the bulletin-board DAG, mines its own
-notes, validates notes from other peers and gossips them. The Python node is the
-bootstrap peer. The same note has the same hash on every peer.
+Each iPhone is a full peer for the data: it keeps its own copy of the bulletin-board DAG,
+mines its own notes and validates every note it receives. It synchronises with the public
+Python nodes; phones don't connect to each other. The same note has the same hash everywhere.
 
 **Note identity** (identical to `Note.canonical_bytes` / `compute_hash`):
 
@@ -235,8 +221,8 @@ All returned strings are compact, deterministic UTF-8 JSON. Release them with
 JSON or a bad field, `E2EE_ERR_AUTH` when the proof of work fails or a note is filed
 under the wrong hash, and `E2EE_ERR_ARG` for bad local input.
 
-**Validation of remote notes.** Python does not validate notes at all; the C core is
-stricter. `content` is a string of at most 64 KiB of UTF-8. `parents` holds at most 8
+**Validation of remote notes.** The C core is stricter than the node (`parse_note` in
+`dag/dag.py`). `content` is a string of at most 64 KiB of UTF-8. `parents` holds at most 8
 distinct 64-char lowercase hex strings. `nonce` and `timestamp` are JSON integers in
 int64 range. `pubkey` is `null` or 64 lowercase hex. Unknown fields are ignored, and a
 known field that appears twice is rejected. As in `Note.from_dict`, a missing `parents`
@@ -256,9 +242,8 @@ per-DAG key, so peers cannot force probe collisions with chosen parent hashes.
 * `Note.from_dict` coerces types: `int(1.0)`, `int("5")` and `int(True)` all work, and a
   non-string `content` is hashed as whatever JSON type it is. C accepts only integer
   literals and string content. Python ints are unbounded; C limits them to int64.
-* `/addnote` does not check `to`, so the Python node can mint a note whose `pubkey` is
-  not a 64-hex address (or not even a string). The C core rejects such notes. Clients
-  send `send_address.hex()`, which is lowercase.
+* The node accepts an upper-case hex `pubkey`; the C core only lower case, which is what
+  clients send.
 * Duplicate parents are possible in Python (`child_count` is then incremented twice).
   C rejects them; `select_parents` never produces them.
 * `json.loads` keeps the last value of a duplicated key. C rejects duplicated note
@@ -280,8 +265,8 @@ per-DAG key, so peers cannot force probe collisions with chosen parent hashes.
 * Secrets are wiped with `crypto_wipe` when a session is freed, on rollback, and in
   temporary buffers. The skipped-key array grows with malloc+copy+wipe instead of `realloc`,
   so no stale copies are left behind.
-* The invite carries `SK`, `HKa` and `NHKb` **in clear**. Anyone who sees the QR code or
-  link can read the conversation. It must travel over an authenticated, confidential
+* The invite carries `SK`, `HKa` and `NHKb` **in clear**. Whoever sees the QR code or text can
+  take over or relay the pairing, and can open the headers of the first chains. It must travel over an authenticated, confidential
   out-of-band channel. There is no X3DH and no identity keys, so there is no
   cryptographic authentication of the peer beyond possession of the invite.
 * Metadata: Padmé hides exact lengths (worst-case overhead about 12%, plus the 64-byte
@@ -289,8 +274,6 @@ per-DAG key, so peers cannot force probe collisions with chosen parent hashes.
   reveals the Padmé bucket.
 * **Secure Enclave:** the Secure Enclave only supports P-256, so it **cannot hold the
   X25519 ratchet keys**. All ratchet secrets live in process memory and in the serialized blob.
-* **Future work:** wrap the persisted state with a Secure Enclave P-256 key (ECIES via
-  `SecKeyCreateEncryptedData`, `.eciesEncryptionCofactorX963SHA256AESGCM`) and store the
-  wrapped blob in the Keychain with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`. Other
-  options: authenticate the state blob, and make the address advance on decrypt independent
-  of out-of-order delivery (that would need a protocol/wire change).
+  The app encrypts the saved blob under a Secure Enclave key (`xat/xat/Security/SecureStore.swift`).
+* **Future work:** authenticate the state blob; put the note address in the associated data
+  (W-01; a wire-format change).

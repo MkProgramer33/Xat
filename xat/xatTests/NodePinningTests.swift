@@ -361,7 +361,7 @@ final class PeerManagerPinningTests: XCTestCase {
 
     private func manager(_ defaults: UserDefaults, _ nodes: [Int: KeyedNode]) -> PeerManager {
         PeerManager(
-            dag: quickBoard(), defaults: defaults, enableLAN: false,
+            dag: quickBoard(), defaults: defaults,
             makePinnedTransport: { url, pin in KeyedTransport(node: nodes[url.port!]!, pin: pin) }
         )
     }

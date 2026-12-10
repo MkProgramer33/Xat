@@ -1,8 +1,8 @@
 # Public Bulletin Board — PoC de un DAG de notas encadenadas por hash
 
 Un DAG de notas con Proof of Work, y el **nodo** que lo sirve y lo replica en red (ver
-[Modelo P2P](#modelo-p2p) y [API HTTP](#api-http)). El núcleo (`note.py`, `dag.py`,
-`demo.py`) ilustra dos mecanismos del protocolo sin necesitar red:
+[Modelo P2P](#modelo-p2p) y [API HTTP](#api-http)). El núcleo (`note.py`, `dag.py`) se basa
+en dos mecanismos:
 
 1. **Inmutabilidad por encadenamiento de hashes**: el hash de una nota incluye los
    hashes de sus padres, así que alterar una nota antigua rompe las referencias de toda
@@ -29,12 +29,12 @@ Un DAG de notas con Proof of Work, y el **nodo** que lo sirve y lo replica en re
 acepta todas. Lo que `k=2` controla es la **anchura del grafo**, es decir, el número de
 *puntas* (notas que nadie referencia todavía). Cada nota consume 2 puntas y produce 1, de
 modo que el conteo de puntas tiende a reducirse/estabilizarse en lugar de crecer sin
-control. La Parte B de la demo mide exactamente esta dinámica y la contrasta con `k=1`.
+control (con `k=1` se dispara).
 
 > Matiz del modelo: la dinámica de puntas solo aparece con **concurrencia**. Si las notas
 > se añadieran estrictamente de una en una, cada una consumiría la única punta y produciría
-> otra, y el conteo nunca pasaría de 1. La demo simula que varias notas se emiten "a la vez"
-> y eligen padres sobre la **misma foto de puntas** (rondas), como ocurriría en un tablón real.
+> otra, y el conteo nunca pasaría de 1. En un tablón real varias notas se emiten "a la vez" y
+> eligen padres sobre la misma foto de puntas.
 
 ## Ficheros
 
@@ -53,25 +53,6 @@ control. La Parte B de la demo mide exactamente esta dinámica y la contrasta co
 - `main.py` — el nodo: API HTTP(S) en Flask.
 - `tests/replication_test.py` — prueba de extremo a extremo con tres nodos reales.
 - `tests/identity_test.py` — identidad estable, pin igual al de openssl, pins en `/peers`/`/register`.
-- `demo.py` — narración de principio a fin (Parte A + Parte B).
-
-## Cómo ejecutar
-
-```bash
-cd dag
-python3 demo.py
-```
-
-La demo requiere solo Python 3 y su librería estándar (sin dependencias externas).
-
-La demo imprime:
-
-- **Parte A (inmutabilidad)**: crea ~8 notas, dibuja el DAG en ASCII, verifica integridad
-  (lista vacía), aplica `tamper()` a una nota antigua y vuelve a verificar, mostrando la
-  nota corrupta y los enlaces rotos aguas abajo.
-- **Parte B (convergencia)**: publica ~50 notas con `k=2` y con `k=1`, registrando
-  `tip_count()` tras cada alta, y muestra (sparkline + tabla) cómo `k=2` estabiliza el nº
-  de puntas mientras `k=1` lo dispara.
 
 ## Estrategias de selección de puntas
 
@@ -98,11 +79,14 @@ Este PoC **no** implementa (y solo se mencionan como evolución natural):
 
 ## Modelo P2P
 
-- **Los iPhones son pares.** Cada uno guarda su copia del DAG, mina sus propias notas y
-  en la LAN hace además gossip con otros móviles (Bonjour).
+- **Los iPhones son pares en cuanto a los datos.** Cada uno guarda su copia del DAG, mina sus
+  propias notas y valida las que recibe, pero no es un par de red: no escucha, y los móviles
+  no se conectan entre sí.
 - **Los nodos Python son pares públicos siempre encendidos.** Los móviles (tras NAT, solo
   conexiones salientes) se registran en uno, le empujan sus notas (`/putnotes`) y se bajan
-  las que les faltan (`/inventory` + `/getnotesbyhash`).
+  las que les faltan (`/inventory` + `/getnotesbyhash`). Su registro envía `"addr": "none"` y
+  solo sirve de heartbeat: **ningún nodo publica los móviles** (ni en `/register`, ni en
+  `/peers`, ni en los endpoints de debug), porque nadie puede conectar con ellos.
 - **Intercambio de peers, sin bootstrap único.** `/register` y `/peers` incluyen todos los
   nodos conocidos, así que desde cualquiera de ellos un móvil aprende todos y puede seguir
   si ese cae. Los nodos se replican entre sí.
@@ -112,7 +96,8 @@ Este PoC **no** implementa (y solo se mencionan como evolución natural):
 | ¿El nodo lo llama? | Nunca (no sirve HTTP) | Sí, cada ~3 s |
 | Sigue vivo | Repite `/register` cada ~30 s | Responde a las llamadas |
 | Se olvida | 120 s sin heartbeat (`--phone-ttl`) | 5 fallos seguidos |
-| Se identifica por | `node_id` (tras NAT las direcciones se repiten) | `addr` |
+| Se identifica por | `node_id` | `addr` |
+| ¿Se anuncia a otros? | No | Sí |
 
 Cada vuelta (~3 s), por cada peer `node`, el nodo:
 
@@ -121,8 +106,7 @@ Cada vuelta (~3 s), por cada peer `node`, el nodo:
    lo valida igual que en `/putnotes`.
 
 La réplica es por **pull**: una nota metida en cualquier nodo llega a los demás en unos
-segundos. Los teléfonos solo constan en el nodo donde se registran (no se copian entre
-nodos). Un nodo conocido se anuncia hasta que se
+segundos. Un nodo conocido se anuncia hasta que se
 poda; durante los 5 minutos siguientes se ignora si otro nodo lo menciona (para que no
 resucite), salvo que él mismo dé señales de vida. El nodo de `-b` se reintenta siempre,
 así que si vuelve (vacío), se reengancha la red y recupera las notas.
@@ -132,23 +116,24 @@ así que si vuelve (vacío), se reengancha la red y recupera las notas.
 ```bash
 cd E2EE
 ./run_node.sh                               # HTTPS en el puerto 8000 (por defecto)
-./run_node.sh -n 192.168.1.20               # anunciando la IP de la LAN
+./run_node.sh -n 192.168.1.20               # anunciando la IP en la red local
 ./run_node.sh --public-addr nodo.example.org:8000 -b otro.example.org:8000   # en un servidor
 PORT=8001 ./run_node.sh -b localhost:8000   # segundo nodo, replica con el primero
 ./run_node.sh --http                        # HTTP plano, solo para depuración local
 ```
 
 `run_node.sh` crea `E2EE/.venv`, instala `requirements.txt` (solo si cambió) y lanza
-`python dag/main.py -p ${PORT:-8000} "$@"`. El certificado HTTPS es autofirmado
-(`Fingerprint.ssl_context()` → `"adhoc"`), así que usa `curl -k`.
+`python dag/main.py -p ${PORT:-8000} "$@"`. El certificado HTTPS es autofirmado y persistente
+(ver [Identidad y pin del nodo](#identidad-y-pin-del-nodo)), así que usa `curl -k`.
 
 | Opción | Por defecto | Descripción |
 |---|---|---|
 | `-p`, `--port` | (obligatoria; la pone `run_node.sh`) | Puerto |
-| `-n`, `--node-ip` | `localhost` | Host con el que **otros** llegan a este nodo. Entre máquinas hay que poner la IP de la LAN |
+| `-n`, `--node-ip` | `localhost` | Host con el que **otros** llegan a este nodo. Entre máquinas hay que poner la IP en la red |
 | `--public-addr` | `node-ip:port` | `host:port` que el nodo anuncia como suyo. En un servidor público (o tras NAT con redirección), la dirección alcanzable desde fuera |
 | `-b`, `--boot-node` | — | `host:port` de un nodo al que registrarse |
 | `-i`, `--node-id` | aleatorio | Identificador del nodo |
+| `--identity-dir` | `dag/.node_identity/<puerto>/` | Directorio del certificado y la clave del nodo |
 | `--phone-ttl` | `120` | Segundos sin `/register` antes de olvidar un móvil |
 | `--http` | — | HTTP plano, al servir **y** al llamar a otros nodos (todos deben usar el mismo esquema) |
 
@@ -165,7 +150,7 @@ El hash de una nota es el SHA-256 de su serialización canónica (`note.py`).
 | POST | `/getnotesbyhash` | `{"hashes": [...]}` → `{"notes": {hash: note_dict}}` (solo las que tiene) |
 | POST | `/putnotes` | `{"notes": [note_dict, ...]}` → `{"accepted": [hash, ...], "rejected": n}` |
 | GET | `/identity` | → `{"addr": "host:port", "node_id": "...", "pin_sha256": "<b64>"\|null}` (`null` con `--http`) |
-| POST | `/register` | `{"addr": "host:port", "kind": "phone"\|"node", "node_id": "..."}` → `{"self": "host:port", "peers": [{"addr","kind","node_id"[,"pin_sha256"]}, ...]}` (sin el que llama). Un móvil sin listener alcanzable envía `"addr": "none"` |
+| POST | `/register` | `{"addr": "host:port", "kind": "phone"\|"node", "node_id": "..."}` → `{"self": "host:port", "peers": [{"addr","kind":"node","node_id","pin_sha256"}, ...]}` (solo nodos, sin el que llama). Un móvil envía `"addr": "none"` |
 | GET | `/peers` | → misma forma que `/register` |
 | GET | `/addpeer?peer=host:port` | Añade un peer `node` (debug) |
 | GET | `/getpeerstore`, `/getnotes`, `/getchilds`, `/` | Debug |
@@ -188,7 +173,7 @@ curl -k -X POST https://localhost:8000/addnote -H 'Content-Type: application/jso
      -d "{\"to\":\"$(printf 'a%.0s' {1..64})\",\"c\":\"hola\"}"
 curl -k https://localhost:8000/inventory
 curl -k -X POST https://localhost:8000/register -H 'Content-Type: application/json' \
-     -d '{"addr":"192.168.1.30:5000","kind":"phone","node_id":"iphone-1"}'
+     -d '{"addr":"none","kind":"phone","node_id":"iphone-1"}'
 curl -k https://localhost:8000/peers
 ```
 
@@ -211,7 +196,7 @@ curl -k https://localhost:8000/peers
 - **Cómo llega a los peers.** Cada nodo, antes de replicar con un peer `node` (y cada 60 s),
   pide su `/identity`, lo contrasta con el pin del certificado TLS que realmente presenta
   (sin verificar la cadena) y lo guarda. `/peers` y `/register` incluyen `pin_sha256` en
-  las entradas `node` (`null` mientras no esté verificado); las entradas `phone` no lo llevan.
+  cada entrada (`null` mientras no esté verificado).
   Los pins que llegan por gossip **no** se copian: solo cuenta lo verificado directamente.
 - **Cambio de clave.** Si un nodo conocido presenta otra clave, se conserva el pin antiguo,
   se registra `presents a different key` y el fallo cuenta para la poda.

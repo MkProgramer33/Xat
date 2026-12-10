@@ -4,7 +4,7 @@ import LocalAuthentication
 import Security
 import os
 
-/// Envelope encryption of everything the app saves to disk (phase-2 spec §4.5).
+/// Envelope encryption of everything the app saves to disk.
 ///
 /// A long-term P-256 key agreement key lives in the Secure Enclave: its private half
 /// can't be extracted, and what the Keychain keeps (`dataRepresentation`) is a blob that

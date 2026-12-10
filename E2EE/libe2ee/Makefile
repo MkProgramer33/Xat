@@ -1,4 +1,4 @@
-# libe2ee — macOS build (static + dynamic), C tests, sanitizer tests, Python interop.
+# libe2ee — macOS build (static + dynamic), C tests, sanitizer tests, Python DAG interop.
 CC      ?= clang
 BUILD   := build
 WARN    := -Wall -Wextra -Werror
@@ -15,12 +15,11 @@ HDRS    := include/e2ee.h include/e2ee_dag.h src/e2ee_internal.h src/e2ee_json.h
 OBJS    := $(patsubst %.c,$(BUILD)/obj/%.o,$(SRCS))
 TESTS   := tests/test_e2ee.c
 
-PYTHON  ?= .venv/bin/python3
 # DAG interop imports E2EE/dag/dag.py, whose deps (jsonpickle, curl_cffi) live in E2EE/.venv;
 # the test stubs them when they are missing, so any python3 works.
 DAG_PYTHON ?= $(firstword $(wildcard ../.venv/bin/python3) python3)
 
-.PHONY: all test test-asan test-leaks interop dag-interop venv clean
+.PHONY: all test test-asan test-leaks dag-interop clean
 
 all: $(BUILD)/libe2ee.a $(BUILD)/libe2ee.dylib
 
@@ -64,15 +63,6 @@ test-asan: $(BUILD)/test_e2ee_asan $(BUILD)/test_dag_asan
 test-leaks: $(BUILD)/test_e2ee $(BUILD)/test_dag
 	leaks --atExit -- ./$(BUILD)/test_e2ee
 	leaks --atExit -- ./$(BUILD)/test_dag
-
-venv: .venv/bin/python3
-.venv/bin/python3:
-	python3 -m venv .venv
-	.venv/bin/pip install --quiet --upgrade pip
-	.venv/bin/pip install --quiet --only-binary=cryptography,cffi cryptography
-
-interop: $(BUILD)/libe2ee.dylib venv
-	$(PYTHON) tests/interop_test.py
 
 dag-interop: $(BUILD)/libe2ee.dylib
 	$(DAG_PYTHON) tests/dag_interop_test.py

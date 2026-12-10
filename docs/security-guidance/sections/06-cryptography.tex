@@ -52,15 +52,15 @@ called \\
 \end{longtable}
 
 The Python node uses no secret-key cryptography on notes: it never holds a message key.
-The Python reference ratchet (outside the target) uses the \texttt{cryptography}
+The Python reference ratchet (outside the repository) uses the \texttt{cryptography}
 package with the same algorithms.
 
 \textbf{Algorithm notes.} AES-CBC with HMAC-SHA256 follows the recommendation of the
 Double Ratchet specification (section~7.2); the MAC is checked before decryption. The
 message IV may be derived because each MK encrypts exactly one message. The header key
 is reused, hence the random IV. The HKDF and padding implementations are the project's
-own and are covered by test vectors and cross-implementation tests, not by formal
-validation. No algorithm implementation here is FIPS-validated as used
+own and are covered by test vectors (and, for version 1.0, by cross-implementation
+tests against the reference), not by formal validation. No algorithm implementation here is FIPS-validated as used
 (\textsc{Unverified} for the Apple modules in this configuration).
 
 \section{Key life cycle}

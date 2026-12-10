@@ -17,12 +17,12 @@ storage key is generated.
 \foreach \x in {0,4.2,11.2} \draw[lifeline] (\x,-0.45) -- (\x,-10.4);
 \node[act] at (0,-1.0) {run integrity checks\\load preferences and files};
 \node[act] at (0,-2.2) {create node ID (UUID)\\if absent; default seed};
-\node[act] at (0,-3.4) {start Bonjour\\and node loop};
+\node[act] at (0,-3.4) {start\\node loop};
 \draw[msg] (0,-4.5) -- node[lbl,above] {TLS (session 1, no pin yet): GET /identity} (11.2,-4.5);
 \draw[msg] (11.2,-5.4) -- node[lbl,above] {addr, node\_id, pin\_sha256} (0,-5.4);
 \node[act] at (0,-6.3) {advertised pin equals\\presented key? store pin};
 \draw[msg] (0,-7.3) -- node[lbl,above] {TLS (session 2, pinned): POST /register} (11.2,-7.3);
-\draw[msg] (11.2,-8.1) -- node[lbl,above] {peer list (nodes with pins, phones)} (0,-8.1);
+\draw[msg] (11.2,-8.1) -- node[lbl,above] {peer list (nodes with their pins)} (0,-8.1);
 \draw[msg] (0,-9.2) -- node[lbl,above] {first save: create key} (4.2,-9.2);
 \draw[msg] (4.2,-9.9) -- node[lbl,above] {key blob, public key} (0,-9.9);
 \end{tikzpicture}
@@ -34,8 +34,8 @@ contact.}
 
 \begin{enumerate}
 \item \textbf{Installation.} The bundle declares why it uses the camera, Face ID and the
-  local network, the Bonjour service \code{_xat._tcp}, the App Transport Security
-  exception \code{NSAllowsLocalNetworking}, and three URL schemes queried by the
+  local network (needed on a device to reach a node on that network), the App Transport
+  Security exception \code{NSAllowsLocalNetworking}, and three URL schemes queried by the
   jailbreak heuristics.
 \item \textbf{Launch order} (\code{AppModel.init}). The integrity checks run first; the
   storage layer is then told to obey the security policy; only then are the chat store
@@ -48,12 +48,13 @@ contact.}
   Release builds (\wref{15}). A single node address saved by an earlier version is
   migrated into the list. Only \texttt{https} addresses without path, credentials,
   query or fragment are accepted.
-\item \textbf{Networking starts} when the scene becomes active: the app advertises and
-  browses on the local network and contacts every due node.
+\item \textbf{Networking starts} when the scene becomes active: the app contacts every
+  due node.
 \item \textbf{Key pinning} (below) happens before anything else is sent to a node.
 \item \textbf{Registration.} At most every 30~s per node the app posts
-  \texttt{\{addr, kind: "phone", node\_id\}}, where \texttt{addr} is its LAN
-  \texttt{ip:port} or \texttt{"none"}, and merges the returned peer list.
+  \texttt{\{addr: "none", kind: "phone", node\_id\}} (it listens on no port) and merges
+  the returned list of nodes. The node keeps the entry as a heartbeat and does not
+  publish it to anyone.
 \item \textbf{Storage key.} The first time a file must be \emph{written}, the app
   generates a P-256 key-agreement key in the Secure Enclave and saves its opaque
   \code{dataRepresentation} in the Keychain
@@ -124,8 +125,8 @@ nodes are kept; those with a verified pin are evicted last.
   on first use again (\wref{12}).
 \item There is no key rotation, revocation or expiry handling for pins. A node that
   changes key must be removed by hand on every phone.
-\item The installation identifier is persistent and visible to nodes and on the local
-  network (\wref{05}).
+\item The installation identifier is persistent and visible to the nodes the phone
+  uses (\wref{05}).
 \item The user is not authenticated to the app: anyone holding the unlocked phone can
   open it.
 \end{itemize}

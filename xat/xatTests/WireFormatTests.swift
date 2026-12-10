@@ -3,17 +3,17 @@ import XCTest
 
 @MainActor
 final class WireFormatTests: XCTestCase {
-    // Fixture: output of `Middleware._serialize_payload(header, ciphertext)` in
-    // E2EE/middleware/middleware.py for these bytes (chosen to produce "+" and "/").
+    // Fixture: the note content the TFG's Python reference client produced for these bytes
+    // (chosen to produce "+" and "/").
     private let header = Data(Array(repeating: [0xFB, 0xFF, 0xFE, 0x00, 0x3F] as [UInt8], count: 3).flatMap { $0 })
     private let ciphertext = Data((240...255).map { UInt8($0) }) + Data("?>~".utf8)
     private let python = #"{"ciphertext":"8PHy8/T19vf4+fr7/P3+/z8+fg==","header":"+//+AD/7//4AP/v//gA/"}"#
 
-    func testEncodingMatchesPythonMiddleware() throws {
+    func testEncodingMatchesPythonReference() throws {
         XCTAssertEqual(try NoteContent(ciphertext: ciphertext, header: header).encodedString(), python)
     }
 
-    func testDecodesPythonMiddlewareOutput() throws {
+    func testDecodesPythonReferenceOutput() throws {
         XCTAssertEqual(try NoteContent(string: python), NoteContent(ciphertext: ciphertext, header: header))
     }
 

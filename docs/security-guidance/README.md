@@ -1,7 +1,8 @@
 # Security Guidance
 
 LaTeX source of the thesis document **Security Guidance** for the `xat` chat, `libe2ee`
-and the DAG node. Version 1.0, 29 November 2026, written against git commit `79137f0`.
+and the DAG node. Version 1.1, 10 December 2026: git commit `c62dc58` with the changes of
+that revision (phones talk to public nodes only).
 
 ## Layout
 
@@ -12,15 +13,15 @@ sections/02-purpose       app purpose and security objectives
 sections/03-architecture  components diagram, trust boundaries
 sections/03a-enrollment   scheme: enrollment and pinning
 sections/03b-sharing      scheme: invites
-sections/03c-communication scheme: board, DAG, nodes, LAN, delivery
+sections/03c-communication scheme: board, DAG, nodes, delivery
 sections/03d-encryption   scheme: Double Ratchet
 sections/04-sensitive-data
 sections/05-measures
 sections/06-cryptography  algorithms and key life cycle
 sections/07-threat-model  assumptions, threats, register of weaknesses (W-01 to W-17)
 sections/08-dependencies
-sections/09-future-work
-sections/A-glossary, B-references, C-evidence, D-deviations
+sections/09-future-work    includes "iPhones as network peers"
+sections/A-glossary, B-references, C-evidence, D-deviations (documentation notes)
 check_tex.py              static sanity check (no TeX needed)
 ```
 

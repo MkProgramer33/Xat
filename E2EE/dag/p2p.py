@@ -2,14 +2,15 @@
 p2p.py — Peers y replicación del nodo Python.
 
 Modelo: los nodos Python son pares públicos siempre encendidos; los iPhones (tras NAT,
-solo conexiones salientes) sincronizan con ellos, guardan su copia del DAG, minan y en
-la LAN hacen además gossip entre sí. Cualquier nodo sirve de entrada: todos anuncian
-todos los nodos que conocen. De ahí dos reglas:
+solo conexiones salientes) sincronizan con ellos, guardan su copia del DAG y minan sus
+notas. No se conectan entre sí. Cualquier nodo sirve de entrada: todos anuncian todos
+los nodos que conocen. De ahí dos reglas:
 
   * Un peer `phone` NO sirve HTTP: el nodo nunca lo llama. Vive mientras renueve su
     registro (heartbeat) y se olvida pasado `phone_ttl` sin noticias. Se identifica por
-    su `node_id`, no por su dirección: detrás de un NAT varios móviles pueden anunciar la
-    misma, y uno sin listener en la LAN anuncia `"none"`.
+    su `node_id`, no por su dirección: la app no escucha y anuncia `"none"`. Como nadie
+    puede conectar con un móvil, los móviles no se publican: /register, /peers y los
+    endpoints de debug solo listan nodos.
   * Un peer `node` se contacta en cada vuelta del bucle de réplica y se olvida tras
     `max_failures` fallos seguidos. Cada nodo anuncia el pin de su clave (`pin_sha256`),
     que el replicador aprende de su `/identity` y contrasta con el certificado TLS.
@@ -28,7 +29,7 @@ from identity import is_pin, split_addr, tls_pin
 
 KINDS = ("phone", "node")
 MAX_NODE_ID = 128
-NO_ADDR = "none"  # dirección de un móvil sin listener alcanzable
+NO_ADDR = "none"  # dirección de un móvil: no escucha
 FETCH_BATCH = 50  # notas por petición /getnotesbyhash
 _ADDR = re.compile(r"(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+(?:%[A-Za-z0-9._-]+)?\]):([0-9]{1,5})")
 
@@ -182,7 +183,7 @@ class PeerStore:
                 peer.identity_checked = time.monotonic()
 
     def advertised(self, exclude: Optional[Tuple[str, str, str]] = None) -> List[dict]:
-        """Lista para /peers y /register: teléfonos vivos y todos los nodos conocidos.
+        """Lista para /peers y /register: todos los nodos conocidos (nunca móviles).
 
         `exclude` = (addr, kind, node_id) del que llama.
         """
@@ -190,12 +191,13 @@ class PeerStore:
         with self._lock:
             self._prune_phones()
             return [p.to_dict() for k, p in self._peers.items()
-                    if k != skip and k not in self._dead]
+                    if p.kind == "node" and k != skip and k not in self._dead]
 
     def addrs(self) -> List[str]:
+        """Direcciones de los nodos conocidos, para los endpoints de debug."""
         with self._lock:
             self._prune_phones()
-            return [p.addr for p in self._peers.values()]
+            return [p.addr for p in self._peers.values() if p.kind == "node"]
 
 
 class Replicator:

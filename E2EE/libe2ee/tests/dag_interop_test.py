@@ -136,7 +136,7 @@ class CDag:
 
 # --- tricky content -----------------------------------------------------------------
 def real_c_payload(rng):
-    """Same construction as middleware._serialize_payload (base64 ciphertext/header)."""
+    """The app's note content: compact JSON with base64 ciphertext and header."""
     import base64
     hdr = base64.b64encode(rng.randbytes(96)).decode("ascii")
     ct = base64.b64encode(rng.randbytes(rng.randrange(64, 600))).decode("ascii")

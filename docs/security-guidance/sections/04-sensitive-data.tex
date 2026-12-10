@@ -19,8 +19,8 @@ Keychain & Generic-password items, service \code{kalokagathia.xat.secure-store},
 another device). \\
 \texttt{UserDefaults} & \textbf{Plain text.} Only the iOS sandbox and default data
 protection. The app does not exclude it from backups. \\
-Network & TLS with pinned key to nodes; plain TCP on the LAN. Content is end-to-end
-encrypted in both cases. \\
+Network & TLS with pinned key to nodes, the only network link of the app. Content is
+end-to-end encrypted inside it. \\
 \bottomrule
 \end{longtable}
 
@@ -76,7 +76,7 @@ was; a damaged \emph{unencrypted} board of an earlier version stays in plain tex
 Display name & \texttt{UserDefaults} (\texttt{displayName}); inside the encrypted
 \texttt{hello} & Plain text locally & Contact; anyone with file or backup access \\
 Node ID (random UUID) & \texttt{UserDefaults} (\texttt{nodeID}); network & Lifetime of
-the installation & Nodes, registered phones, LAN \\
+the installation & The nodes the phone uses (and their logs) \\
 Seed list & \texttt{UserDefaults} (\texttt{seedNodes}) & Plain text & Anyone with file
 or backup access \\
 Node records: addresses, pins, pin source and time, refused pin, last success, last
@@ -91,8 +91,8 @@ App Attest key identifier & Keychain, design only & \emph{Not created by this ve
 Screen contents & iOS app-switcher snapshot & Not covered by the app (\textsc{Unverified}
 platform behaviour; no mitigation in code) & Anyone who can view or extract the
 snapshot \\
-System log & Unified logging & Entries marked public: node host and port, pins, LAN
-peer IDs, note hashes, integrity findings, error texts. No message text or keys are
+System log & Unified logging & Entries marked public: node host and port, pins, note
+hashes, integrity findings, error texts. No message text or keys are
 logged (\textsc{Code}). & Anyone who can read the device log \\
 \end{longtable}
 
@@ -103,19 +103,17 @@ logged (\textsc{Code}). & Anyone who can read the device log \\
 \textbf{Observer} & \textbf{What it learns} \\
 \midrule
 \endhead
-Public node & The phone's IP address; its persistent node ID; its LAN address and port;
-when it is in the foreground (registration every 30~s, synchronisation every 2.5~s);
-which notes it \emph{uploads} (usually notes it wrote or heard on its LAN), hence links
-between their changing addresses; every note's address, size bucket, timestamp and
+Public node & The phone's IP address; its persistent node ID; when it is in the
+foreground (registration every 30~s, synchronisation every 2.5~s); which notes it
+\emph{uploads} (those it wrote, and those it holds from another node that this one
+lacks), hence, for a note first offered by a phone, links to that phone and between its
+changing addresses; every note's address, size bucket, timestamp and
 parents. It does \emph{not} learn from downloads which addresses the phone reads,
 because the phone fetches everything it lacks. \\
-Anyone who can reach a node & The whole board; and through \texttt{GET /peers} or
-\texttt{/}, the node ID and LAN address of every phone currently registered there
-(\wref{05}, \wref{09}). \\
-Other phones registered at the same node & Node IDs and LAN addresses of the others. \\
-LAN peer or LAN observer & Bonjour name equal to the node ID; IP address; all notes
-exchanged (plain JSON), including who announces a note first; the list of public nodes
-the phone uses. \\
+Anyone who can reach a node & The whole board and the list of nodes. Phone registrations
+(node IDs) are not published by any endpoint (\textsc{Test}:
+\code{replication_test.py}). \\
+Other phones & Nothing about this phone beyond the notes on the public board. \\
 Network observer between phone and node & IP addresses, timing and volume of TLS
 traffic. \\
 Chat partner & Message contents, send times set by the sender's clock, the display name

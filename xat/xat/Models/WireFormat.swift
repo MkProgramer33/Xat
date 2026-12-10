@@ -7,7 +7,7 @@ struct AppPayload: Codable, Equatable {
     var ts: Double
 }
 
-/// The `c` string of a bulletin-board note, as produced by `E2EE/middleware/middleware.py`.
+/// The `c` string of a bulletin-board note: compact JSON, in the shape of the Python reference.
 struct NoteContent: Codable, Equatable {
     var ciphertext: Data   // base64 in JSON
     var header: Data       // base64 in JSON

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Node identity and pin publication (spec §4.1, node side).
+Node identity and pin publication (node side of public-key pinning).
 
 Checks that each node keeps one TLS key across restarts, that its pin equals the value openssl
 computes from the certificate, and that /identity, /peers and /register carry pins
@@ -182,17 +182,14 @@ def run():
              f"A's /peers carries B's pin")
     wait_for(lambda: node_pin_in(PB, f"localhost:{PA}") == pin_a, 20,
              f"B's /peers carries A's pin")
-    res = get(PA, "/peers")
-    phones = [p for p in res["peers"] if p["kind"] == "phone"]
-    nodes = [p for p in res["peers"] if p["kind"] == "node"]
+    nodes = get(PA, "/peers")["peers"]
     check(all("pin_sha256" in p for p in nodes), "every node entry has a pin_sha256 key")
-    check(all("pin_sha256" not in p for p in phones), "phone entries carry no pin")
     reg = requests.post(f"https://localhost:{PA}/register", verify=False, timeout=10,
-                        json={"addr": "192.0.2.30:7000", "kind": "phone", "node_id": "pinphone"})
-    reg_nodes = {p["addr"]: p.get("pin_sha256") for p in reg.json()["peers"] if p["kind"] == "node"}
+                        json={"addr": "none", "kind": "phone", "node_id": "pinphone"})
+    reg_nodes = {p["addr"]: p.get("pin_sha256") for p in reg.json()["peers"]}
     check(reg_nodes.get(f"localhost:{PB}") == pin_b, "/register response carries pins too")
-    check(all(p.get("pin_sha256") is None for p in reg.json()["peers"] if p["kind"] == "phone"),
-          "/register phone entries carry no pin")
+    published = reg.json()["peers"] + get(PA, "/peers")["peers"]
+    check(all(p["kind"] == "node" for p in published), "the registered phone is not published")
 
     print("\n[7] the pin of a node is refreshed, not replaced, when its key changes")
     # Stop B and restart it with a brand-new identity on the same port: A must refuse to

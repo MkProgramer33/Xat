@@ -46,7 +46,7 @@ nonisolated enum NodeSync {
 
     @concurrent
     static func round(
-        node: String, transport: any NodeTransport, dag: DagStore, state: State
+        transport: any NodeTransport, dag: DagStore, state: State
     ) async throws -> Outcome {
         let remote = try await transport.inventory()
         let plan = plan(local: try await dag.inventory(), remote: remote, state: state)
@@ -67,7 +67,7 @@ nonisolated enum NodeSync {
         for hashes in plan.pull.chunked(pullBatch) {
             try Task.checkCancellation()
             let data = try await transport.notes(withHashes: hashes)
-            let new = try await dag.insert(notesJSON: data, origin: .node(node))
+            let new = try await dag.insert(notesJSON: data)
             await dag.markHeld(new)
             outcome.state.invalidFromNode.formUnion(try await dag.missing(hashes))
             outcome.pulled += new.count

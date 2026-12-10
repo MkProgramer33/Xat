@@ -1,4 +1,4 @@
-/* Public session API: invites (bootstrap from protocol/main.py), PBB addresses,
+/* Public session API: invites (bootstrap as in the Python reference), PBB addresses,
    Padmé + ratchet encrypt, transactional decrypt. */
 #include <stdlib.h>
 #include <string.h>

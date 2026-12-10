@@ -121,12 +121,12 @@ nonisolated struct NodeDirectory: Equatable, Sendable {
         }
     }
 
-    /// Adds "host:port" addresses advertised by a peer. `source` is the node that sent
-    /// them, or nil for a LAN phone. Loopback addresses make sense only if that node is
-    /// itself on loopback (development). Returns true if a node was new.
+    /// Adds "host:port" addresses advertised by the node `source`. Loopback addresses
+    /// make sense only if that node is itself on loopback (development). Returns true if a
+    /// node was new.
     @discardableResult
-    mutating func learn(_ addresses: [String], from source: URL?) -> Bool {
-        let loopbackAllowed = source.map(NodeAddress.isLoopback) ?? false
+    mutating func learn(_ addresses: [String], from source: URL) -> Bool {
+        let loopbackAllowed = NodeAddress.isLoopback(source)
         var added = false
         for address in addresses.prefix(Self.maxLearned) {
             guard let url = NodeAddress.url(fromPeerAddress: address),
@@ -262,10 +262,5 @@ nonisolated struct NodeDirectory: Equatable, Sendable {
     /// Retry everything now (the app returned to the foreground).
     mutating func resetBackoff() {
         for id in records.keys { records[id]?.nextAttempt = .distantPast }
-    }
-
-    /// Register again at the next contact (our LAN address changed).
-    mutating func resetRegistrations() {
-        for id in records.keys { records[id]?.lastRegistration = nil }
     }
 }

@@ -15,8 +15,8 @@ with real conversations, 2 before a public deployment, 3 later.
 \endhead
 \bottomrule
 \endfoot
-1 & Bind the address to the message & Put the note address in the associated data (C and
-Python, new protocol version); add a relocation test. & \wref{01} \\
+1 & Bind the address to the message & Put the note address in the associated data (new
+protocol version); add a relocation test. & \wref{01} \\
 1 & Identity keys and X3DH or PQXDH & Long-term identity keys, signed prekeys, safety
 numbers to compare. Invites then carry public data or short-lived secrets. & \wref{02}
 \\
@@ -28,10 +28,8 @@ records; key rotation with backup pins; no trust on first use in production. &
 \wref{04} \\
 2 & Release seed list & Replace the development seed \texttt{localhost:18000}, still
 compiled into Release, with a reviewed, pinned list. & \wref{15} \\
-2 & LAN transport security & TLS or a Noise handshake between phones; do not use a
-persistent identifier as the Bonjour name. & \wref{05}, \wref{06} \\
 2 & Node hardening & Production server and TLS stack, authentication and rate limits,
-remove debug endpoints, do not publish phone records, restrict outbound destinations,
+remove debug endpoints, restrict outbound destinations,
 persist the board. & \wref{09}, \wref{17} \\
 2 & Node-to-node pin verification & Enforce the pin on the connection that carries the
 data, on every connection. & \wref{10} \\
@@ -56,9 +54,10 @@ store (it already is) while each peer's DAG retains only the last $N$ notes, wit
 policy for offline contacts so that the address chain is not broken. & \wref{07} \\
 3 & Metadata minimisation & The app already downloads the whole board, which hides read
 interest; keep that property when moving to leaf-based or partial download; decouple
-uploads from the author (delays, relaying, mix or onion transport); rotate node IDs;
-stop sharing LAN addresses. & \wref{05} \\
-3 & NAT hole punching & Direct phone-to-phone paths over the internet. & O6 \\
+uploads from the author (delays, relaying, mix or onion transport); rotate node IDs.
+& \wref{05} \\
+3 & iPhones as network peers & Direct paths between phones
+(Section~\ref{sec:phone-peers}). & O6 \\
 3 & Push and background delivery & Notification design that does not expose
 recipients. & O6 \\
 3 & Authenticated delivery receipts & Encrypted acknowledgements from the contact. &
@@ -68,3 +67,57 @@ self-protection. & \wref{14}, \wref{15} \\
 3 & Assurance & Fuzzing of parsers and ratchet, external review, dependency pinning and
 bill of materials. & \wref{17} \\
 \end{longtable}
+
+\section{iPhones as network peers}
+\label{sec:phone-peers}
+
+In this version an iPhone is a full DAG peer for the data (it holds the board, mines and
+validates) but not a peer on the network: it only opens connections, to public nodes.
+Version 1.0 also linked phones on the same local network (Bonjour discovery, plain TCP).
+That link was removed. It reached only phones on one local link, only while both apps
+were in the foreground, and it was unauthenticated. Direct links should return only with
+a solution that works for iPhones in general.
+
+The obstacles are these:
+
+\begin{itemize}
+\item \textbf{Background suspension.} iOS suspends an app soon after it leaves the screen,
+  so neither a listening socket nor a synchronisation loop survives.
+\item \textbf{Addressing.} Mobile carriers commonly place phones behind carrier-grade NAT
+  (CGNAT), and home networks use NAT: inbound connections do not arrive.
+\item \textbf{Discovery.} Bonjour stops at the local link, and many guest or enterprise
+  networks isolate their clients from each other.
+\end{itemize}
+
+The options below come from platform documentation and developer-forum statements
+(\textsc{Unverified}: none was prototyped or tested).
+
+\begin{longtable}{@{}L{0.23}L{0.28}L{0.40}@{}}
+\toprule
+\textbf{Option} & \textbf{What it would give} & \textbf{Constraints} \\
+\midrule
+\endhead
+Catch-up with \code{BGAppRefreshTask} & Notes are pulled and pushed now and then without
+the app being opened. & Scheduled by the system, short, with no timing guarantee. It
+shortens delays but makes no phone reachable. \\
+Bluetooth Low Energy mesh with the Core Bluetooth background modes & Exchange between
+nearby phones with no network at all. & Proximity only, low bandwidth, restricted
+advertising and scanning in the background. The links would need authentication and
+expose radio metadata. \\
+Network Extension packet tunnel as an ``always-on'' overlay, as Tailscale does, with hole
+punching and relays & Phones reachable across NAT, also while the app is suspended. &
+App Review Guideline 5.4: VPN apps must use \code{NEVPNManager} and may only be offered
+by developers enrolled as an organisation. Only one VPN is active at a time. The
+extension has about 50~MB of memory (not officially documented). Battery cost. It cannot
+be developed on the Simulator. Where hole punching fails, relays are still servers that
+someone runs. \\
+The app built for macOS as an always-on full peer & A computer that stays on keeps the
+board and can accept connections for its owner. & Needs a macOS port and a way to be
+reached (port forwarding, an overlay or a public host). Helps only users who have such a
+computer. \\
+\bottomrule
+\end{longtable}
+
+A reasonable order is background catch-up first (no new trust, no new network surface),
+then the macOS peer, and the tunnel overlay only if its organisational and platform
+constraints can be met.

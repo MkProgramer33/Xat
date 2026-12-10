@@ -1,6 +1,6 @@
-// Release hardening for the xat target (phase 2 spec, section 4.4).
+// Release hardening for the xat target.
 // Applied as the baseConfigurationReference of the xat target's Release configuration.
-// Evidence and dSYM handling: xat/Config/HARDENING.md.
+// Evidence: docs/security-guidance, "Reverse engineering: compiler hardening".
 //
 // Target-level build settings in project.pbxproj still override anything set here, so the
 // xat target's Release configuration must not re-declare any key below.
@@ -13,7 +13,7 @@ DEPLOYMENT_POSTPROCESSING = YES
 COPY_PHASE_STRIP = YES
 DEAD_CODE_STRIPPING = YES
 // Keep DWARF in a separate xat.app.dSYM next to the product. The dSYM is never copied into
-// the .app or the .ipa; archive it outside the bundle (see HARDENING.md).
+// the .app or the .ipa; archive it outside the bundle, for crash symbolication.
 DEBUG_INFORMATION_FORMAT = dwarf-with-dsym
 
 // --- Swift optimisation and debug aids -------------------------------------------------

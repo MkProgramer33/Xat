@@ -144,7 +144,8 @@ def putnotes():
 
 # POST /register  body: {"addr": "host:port", "kind": "phone"|"node", "node_id": "..."}
 #   -> {"self": "host:port", "peers": [{addr, kind, node_id}, ...]}  (caller excluded)
-# A phone without a reachable listener sends "addr": "none"; phones are keyed by node_id.
+# "peers" lists nodes only. A phone doesn't listen and sends "addr": "none"; its
+# registration is a heartbeat, keyed by node_id, that is not published to others.
 @app.route('/register', methods=['POST'])
 def register():
     payload = json_body()
@@ -167,7 +168,7 @@ def identity():
     return jsonify({"addr": SELF_ADDR, "node_id": args.node_id, "pin_sha256": PIN_SHA256}), 200
 
 
-# GET /peers -> same shape as /register's response
+# GET /peers -> same shape as /register's response (nodes only)
 @app.route('/peers', methods=['GET'])
 def peers():
     return jsonify({"self": SELF_ADDR, "peers": PEERS.advertised()}), 200

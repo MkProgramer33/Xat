@@ -218,22 +218,25 @@ def run():
     listener.listen()
     listener.setblocking(False)
     phone = f"127.0.0.1:{listener.getsockname()[1]}"
-    other = "192.0.2.10:5000"
     body = {"addr": phone, "kind": "phone", "node_id": "phone-1"}
     res = post(A, "/register", body)
     print(f"  /register -> {res}")
     check(res["self"] == A and {p["addr"] for p in res["peers"]} == {B, C},
           "response has self + nodes, without the caller")
-    res = post(A, "/register", {"addr": other, "kind": "phone", "node_id": "phone-2"})
-    check(body in res["peers"], "second phone learns the first")
-    print(f"  /peers -> {get(A, '/peers')}")
-    check({phone, other} <= peer_addrs(A), "/peers lists both phones")
+    quiet = {"addr": "none", "kind": "phone", "node_id": "phone-2"}
+    res = post(A, "/register", quiet)
+    check({(p["addr"], p["kind"]) for p in res["peers"]} == {(B, "node"), (C, "node")},
+          "a phone sending 'none' registers and is told about nodes only")
+    check({p["kind"] for p in get(A, "/peers")["peers"]} == {"node"}, "/peers lists no phones")
+    check(phone not in call("GET", A, "/getpeerstore").text
+          and phone not in call("GET", A, "/").text, "nor do the debug endpoints")
     for _ in range(PHONE_TTL):  # heartbeat well past the TTL, only for phone-1
         time.sleep(1.5)
         post(A, "/register", body)
-    check(phone in peer_addrs(A), "heartbeat keeps the phone alive")
-    check(other not in peer_addrs(A), "silent phone pruned")
-    wait_for(lambda: phone not in peer_addrs(A), PHONE_TTL + 3, "phone pruned once silent")
+    wait_for(lambda: "pruned phone 'phone-2'" in log_text(A), PHONE_TTL + 3, "silent phone pruned")
+    check("pruned phone 'phone-1'" not in log_text(A), "heartbeat keeps the phone alive")
+    wait_for(lambda: "pruned phone 'phone-1'" in log_text(A), PHONE_TTL + 6,
+             "phone pruned once silent")
     try:
         listener.accept()
         connected = True
@@ -242,18 +245,13 @@ def run():
     listener.close()
     check(not connected, "no node ever connected to the phone")
 
-    # Behind NAT several phones may advertise the same address, or none at all.
-    nat = "10.0.0.2:7000"
-    twins = [{"addr": nat, "kind": "phone", "node_id": f"nat-{i}"} for i in (1, 2)]
-    quiet = [{"addr": "none", "kind": "phone", "node_id": f"quiet-{i}"} for i in (1, 2)]
-    for phone_body in twins + quiet:
-        post(A, "/register", phone_body)
-    listed = get(A, "/peers")["peers"]
-    check(all(p in listed for p in twins + quiet), "phones are keyed by node_id, not addr")
-    res = post(A, "/register", twins[0])["peers"]
-    check(twins[0] not in res and twins[1] in res, "only the calling phone is excluded")
+    # All phones advertise the same thing ("none"): they are told apart by node_id.
+    for node_id in ("twin-1", "twin-2", "twin-1"):
+        post(A, "/register", {"addr": "none", "kind": "phone", "node_id": node_id})
+    check(all(log_text(A).count(f"new phone peer none ('{i}')") == 1 for i in ("twin-1", "twin-2")),
+          "phones are keyed by node_id, not addr")
     post(A, "/register", {"addr": B, "kind": "phone", "node_id": "impostor"})
-    check({(p["addr"], p["kind"]) for p in get(A, "/peers")["peers"]} >= {(B, "node"), (B, "phone")},
+    check((B, "node") in {(p["addr"], p["kind"]) for p in get(A, "/peers")["peers"]},
           "a phone cannot replace a node entry with the same addr")
     call("POST", A, "/register", {"addr": "none", "kind": "node", "node_id": "n"}, status=400)
     check(True, "'none' is refused for nodes")
@@ -264,7 +262,7 @@ def run():
     for node in (A, B, C):
         wait_for(lambda n=node: D in peer_addrs(n), 15, f"{node} learns {D} (joined via C)")
     res = post(B, "/register", {"addr": "192.0.2.20:6000", "kind": "phone", "node_id": "p3"})
-    check({p["addr"] for p in res["peers"] if p["kind"] == "node"} == {A, C, D},
+    check({(p["addr"], p["kind"]) for p in res["peers"]} == {(n, "node") for n in (A, C, D)},
           "a phone learns every other node from any one node")
     wait_for(lambda: first in get(D, "/inventory")["hashes"], 10, f"{D} replicates old notes")
     stop(D)

@@ -32,8 +32,8 @@ nonisolated enum NodeError: LocalizedError {
 
 /// Body of `POST /register`.
 nonisolated struct Registration: Encodable, Equatable, Sendable {
-    /// "ip:port" of our LAN listener, or "none".
-    var addr: String
+    /// Where the phone could be reached: always "none", as it doesn't listen.
+    var addr = "none"
     var kind = "phone"
     var node_id: String
 }

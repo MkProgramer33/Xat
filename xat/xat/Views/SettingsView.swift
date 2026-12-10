@@ -24,7 +24,7 @@ struct SettingsView: View {
                             )
                             .foregroundStyle(.red)
                         }
-                        Text("Messages travel through public nodes and directly between phones on the same network.")
+                        Text("Messages travel through public nodes.")
                     }
                 }
                 Section {
@@ -57,13 +57,9 @@ struct SettingsView: View {
 
 /// How well connected the phone is, in a few words.
 enum NetworkSummary {
-    static func isOnline(_ peers: PeerManager) -> Bool {
-        peers.reachableNodes > 0 || !peers.lan.peers.isEmpty
-    }
-
     static func text(_ peers: PeerManager) -> String {
-        guard isOnline(peers) else { return "No peers" }
         let nodes = peers.reachableNodes
-        return "\(nodes) node\(nodes == 1 ? "" : "s") · \(peers.lan.peers.count) nearby"
+        guard nodes > 0 else { return "No nodes" }
+        return "\(nodes) node\(nodes == 1 ? "" : "s")"
     }
 }

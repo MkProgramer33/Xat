@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Seed nodes, every node learned from peers, and phones on the local network.
+/// Seed nodes and every node learned from them.
 struct PeersView: View {
     @Environment(PeerManager.self) private var peers
     @State private var newSeed = ""
@@ -13,7 +13,6 @@ struct PeersView: View {
         // Refreshes the "x s ago" texts.
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
             List {
-                lan(now: timeline.date)
                 nodes(peers.seeds, title: "Seed nodes", now: timeline.date)
                 nodes(peers.directory.learned, title: "Learned nodes", now: timeline.date)
                 addSeed
@@ -30,7 +29,7 @@ struct PeersView: View {
             Button("Remove", role: .destructive) { remove(record) }
             Button("Cancel", role: .cancel) {}
         } message: { record in
-            Text("The next key \(record.hostPort) presents will be trusted. Do this only if you know why its key changed. A peer may teach the app this node again.")
+            Text("The next key \(record.hostPort) presents will be trusted. Do this only if you know why its key changed. Another node may teach the app this one again.")
         }
     }
 
@@ -61,13 +60,13 @@ struct PeersView: View {
 
     private func status(_ record: NodeRecord, now: Date) -> String {
         if record.isReachable, let last = record.lastSuccess {
-            return "Internet · reachable · synced \(ago(last, now))"
+            return "Reachable · synced \(ago(last, now))"
         }
         if record.failures > 0 {
             let seen = record.lastSuccess.map { "last success \(ago($0, now))" } ?? "never reached"
-            return "Internet · unreachable · \(record.failures) failure\(record.failures == 1 ? "" : "s") · \(seen)"
+            return "Unreachable · \(record.failures) failure\(record.failures == 1 ? "" : "s") · \(seen)"
         }
-        return "Internet · not contacted yet"
+        return "Not contacted yet"
     }
 
     private func pinText(_ record: NodeRecord) -> String {
@@ -75,7 +74,7 @@ struct PeersView: View {
         let source = switch record.pinSource {
         case .user: "entered by you"
         case .firstContact: "from first contact"
-        case .learned: "from a peer"
+        case .learned: "from another node"
         case nil: "stored"
         }
         let state = switch record.pinStatus {
@@ -104,27 +103,6 @@ struct PeersView: View {
 
     private func remove(_ record: NodeRecord) {
         if record.isSeed { peers.removeSeed(record.id) } else { peers.forget(record.id) }
-    }
-
-    private func lan(now: Date) -> some View {
-        Section {
-            ForEach(peers.lan.peers) { peer in
-                PeerRow(
-                    name: "Phone \(peer.id.prefix(8))",
-                    detail: "LAN · connected · \(peer.foundByBonjour ? "found by Bonjour" : "address from a node")"
-                        + " · heard \(ago(peer.lastReceived, now))",
-                    color: .green
-                )
-                .accessibilityIdentifier("lan-peer")
-            }
-            if peers.lan.peers.isEmpty {
-                Text("No phones connected").foregroundStyle(.secondary)
-            }
-        } header: {
-            Text("Nearby phones (LAN)")
-        } footer: {
-            if let problem = peers.lan.problem { Text(problem).foregroundStyle(.orange) }
-        }
     }
 
     private var addSeed: some View {
@@ -156,7 +134,6 @@ struct PeersView: View {
     private var device: some View {
         Section("This phone") {
             LabeledContent("Node ID", value: String(peers.nodeID.prefix(8)))
-            LabeledContent("LAN address", value: peers.lan.address ?? "none")
         }
     }
 

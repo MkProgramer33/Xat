@@ -20,12 +20,16 @@ product is fit for protecting high-risk communications.
 \textbf{Item} & \textbf{Value} \\
 \midrule
 \endhead
-Document & Security Guidance, version 1.0 \\
-Date & 29 November 2026 \\
-Source baseline & git commit \texttt{79137f0} (``Secure Enclave envelope encryption of
-all local storage, plaintext migration, strict-mode wiring''). At the time of writing
-the only other change in the working tree was a local Xcode edit to the shared
-\texttt{xat} scheme file, which is not part of the evaluated code. \\
+Document & Security Guidance, version 1.1 \\
+Date & 10 December 2026 \\
+Source baseline & git commit \texttt{c62dc58} (the repository reduced to the library,
+app, node and this document) with the changes of this revision, committed together with
+it: the local-network link between phones removed, node answers limited to nodes, and an
+application icon. A local Xcode edit to the shared \texttt{xat} scheme file is not part
+of the evaluated code. \\
+Changes since 1.0 & Version 1.0 described commit \texttt{79137f0}, where phones on the
+same local network also exchanged notes directly (Bonjour). Phones now talk only to
+public nodes (Section~\ref{sec:phone-peers}). \\
 Evaluation platform & macOS 15.7.4, Xcode 26.3 (build 17C529), Swift 6.2.4 compiler,
 iOS 26.3 Simulator. No physical iPhone was used. \\
 \bottomrule
@@ -52,12 +56,11 @@ replicates bulletin-board notes over HTTPS with a persistent self-signed identit
 \bottomrule
 \end{longtable}
 
-\textbf{Outside the target of evaluation:} the Python reference ratchet and middleware
-(\code{E2EE/protocol/}, \code{E2EE/middleware/}), used here only as the
-interoperability reference for the C library; the early text-interface mock-up in
-\code{E2EE/client/}; the demonstration script \code{E2EE/dag/demo.py}; and the thesis
-notes folders. The Apple operating system, frameworks and hardware are part of the
-environment (Chapter~\ref{ch:threats}).
+\textbf{Outside the target of evaluation:} the Python reference ratchet and its client,
+with which the C library was developed for byte compatibility; early prototypes, design
+notes and thesis notes. None of them is part of the repository described here. The Apple
+operating system, frameworks and hardware are part of the environment
+(Chapter~\ref{ch:threats}).
 
 \section{Intended audience}
 
@@ -75,8 +78,8 @@ When it matters, one of these labels is used:
 
 \begin{description}[leftmargin=2.6cm,style=sameline]
 \item[\textsc{Code}] Established by reading the source.
-\item[\textsc{Test}] Executed again on the baseline while preparing this document
-  (Appendix~\ref{app:evidence}).
+\item[\textsc{Test}] Executed on the evaluated source while preparing this version of
+  the document (Appendix~\ref{app:evidence}).
 \item[\textsc{Report}] Taken from a development report of an earlier work session and
   \emph{not} executed again.
 \item[\textsc{Unverified}] Expected platform behaviour or a design intention that was

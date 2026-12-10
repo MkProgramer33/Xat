@@ -20,8 +20,8 @@ A4 & CommonCrypto, CryptoKit, Security, the TLS stack, Monocypher and the system
 generator are correct. & All \\
 A5 & Each node pin was taken over an uncompromised first contact or from a trusted
 channel. & Transport authenticity \\
-A6 & For availability, at least one honest reachable node holding the notes, or a
-shared local network, exists. & O6 \\
+A6 & For availability, at least one honest reachable node holding the notes exists. &
+O6 \\
 A7 & The node operator protects the host and its TLS key. & Transport authenticity \\
 A8 & The build toolchain, the dependencies and the distribution of the app are
 trustworthy. & All \\
@@ -54,7 +54,7 @@ S7 & Stored keys and trust data: storage key, node pins, node keys. \\
 \midrule
 \endhead
 Ad1 & Passive network observer. \\
-Ad2 & Active interceptor on the node link, or hostile device on the local network. \\
+Ad2 & Active interceptor on the link between phone and node, or between nodes. \\
 Ad3 & Malicious or compromised public node. \\
 Ad4 & Person with physical access to a locked or unlocked device, or to its files. \\
 Ad5 & Attacker running the app under a debugger or on a jailbroken device, or shipping
@@ -65,8 +65,8 @@ Ad7 & Holder of a leaked or intercepted invite. \\
 \bottomrule
 \end{longtable}
 
-Ad1--Ad5 follow the phase-2 specification; Ad6 and Ad7 are added here because the
-bulletin board is public and the invite is a bearer secret.
+Ad6 and Ad7 follow from the design: the bulletin board is public and the invite is a
+bearer secret.
 
 \section{Threats and countermeasures}
 
@@ -98,28 +98,26 @@ T06 & Desynchronise a chat with relocated genuine notes & Ad3, Ad6 & \emph{None}
 T07 & Link addresses to a conversation or person & Ad1--3, Ad7 & Derived addresses,
 header encryption, full-board download & \wref{02}, \wref{05} \\
 T08 & Infer message length & Ad1--3 & Padm\'e & Bucket visible \\
-T09 & Disturb or eavesdrop the LAN link & Ad2 & Content encryption, validation, limits &
-\wref{06}, \wref{07} \\
-T10 & Drop, delay or falsely acknowledge notes & Ad2, Ad3 & Several peers; retry until
-a peer holds the note & \wref{08} \\
-T11 & Exhaust storage, memory or bandwidth & Ad3, Ad6 & Proof of work, size limits,
+T09 & Drop, delay or falsely acknowledge notes & Ad2, Ad3 & Several nodes; retry until
+a node holds the note & \wref{08} \\
+T10 & Exhaust storage, memory or bandwidth & Ad3, Ad6 & Proof of work, size limits,
 backoff & \wref{07} \\
-T12 & Abuse the node (outbound requests, fake peers, memory) & Ad6 & Syntax checks, peer
+T11 & Abuse the node (outbound requests, fake peers, memory) & Ad6 & Syntax checks, peer
 pruning & \wref{09}, \wref{10} \\
-T13 & Read stored data from a locked or copied device & Ad4 & Secure Enclave envelope,
+T12 & Read stored data from a locked or copied device & Ad4 & Secure Enclave envelope,
 file protection, no backup & \wref{12}, \wref{13} \\
-T14 & Read data from an unlocked device & Ad4 & Optional user-presence gate (off) &
+T13 & Read data from an unlocked device & Ad4 & Optional user-presence gate (off) &
 \wref{11}, \wref{14} \\
-T15 & Replace or roll back stored files & Ad4, Ad5 & Authenticated encryption, kind
+T14 & Replace or roll back stored files & Ad4, Ad5 & Authenticated encryption, kind
 binding, plaintext latch & \wref{13} \\
-T16 & Debug, hook or instrument the app & Ad5 & Integrity checks, anti-attach &
+T15 & Debug, hook or instrument the app & Ad5 & Integrity checks, anti-attach &
 \wref{14} \\
-T17 & Ship a patched or repackaged client & Ad5 & Identity heuristic only; App Attest
+T16 & Ship a patched or repackaged client & Ad5 & Identity heuristic only; App Attest
 design & \wref{14} \\
-T18 & Reverse engineer the binary & Ad5 & Stripping and optimisation & \wref{15} \\
-T19 & Harvest secrets from memory or system services & Ad4, Ad5 & Wiping in C &
+T17 & Reverse engineer the binary & Ad5 & Stripping and optimisation & \wref{15} \\
+T18 & Harvest secrets from memory or system services & Ad4, Ad5 & Wiping in C &
 \wref{11}, \wref{16} \\
-T20 & Exploit a vulnerable dependency & Ad2, Ad6 & Small dependency set & \wref{17} \\
+T19 & Exploit a vulnerable dependency & Ad2, Ad6 & Small dependency set & \wref{17} \\
 \end{longtable}
 
 \section{Register of known weaknesses}
@@ -150,11 +148,10 @@ displaced joiner is still shown an established session. & \textsc{Test} (library
 \wdef{04} & Medium & Trust on first use and peer-supplied pins: an early interceptor is
 pinned; a malicious node can plant a wrong pin on an uncontacted learned node. &
 \textsc{Code} \\
-\wdef{05} & Medium & Metadata: IP, persistent node ID, LAN address and upload origin are
-visible to nodes; node ID and LAN address of registered phones are public. &
-\textsc{Code} \\
-\wdef{06} & Medium & LAN link is unauthenticated plain TCP; node IDs can be claimed by
-anyone; links can be disturbed or occupied. & \textsc{Code} \\
+\wdef{05} & Medium & Metadata: the nodes a phone uses see its IP address, persistent node
+ID, activity times and which notes it uploads. & \textsc{Code} \\
+\wdef{06} & --- & Withdrawn in version 1.1: it concerned the unauthenticated local-network
+link between phones, which was removed. The number is not reused. & --- \\
 \wdef{07} & Medium & Availability: 12-bit proof of work, no pruning or rate limit,
 unbounded node responses; the app considers only the first 100\,000 hashes of a node's
 inventory, so on a larger board newer notes are never pulled from that node. &

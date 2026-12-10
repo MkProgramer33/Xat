@@ -1,5 +1,5 @@
 /* Double Ratchet with header encryption (Signal spec rev. 4, Section 4),
-   byte-compatible with E2EE/protocol/protocol.py (header_encryption=True). */
+   byte-compatible with the Python reference (header_encryption=True). */
 #include <stdlib.h>
 #include <string.h>
 #include "e2ee_internal.h"
