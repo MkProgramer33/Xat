@@ -1,0 +1,431 @@
+\documentclass[11pt, oneside]{amsart}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish, es-noshorthands, es-tabla]{babel}
+\usepackage{lmodern}
+\usepackage{geometry}
+\geometry{letterpaper}
+\usepackage[parfill]{parskip}
+\usepackage{graphicx}
+\usepackage{svg}
+\usepackage{float}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{url}
+\graphicspath{{./images/}}
+
+\usepackage[colorlinks=true, linkcolor=blue, urlcolor=blue, citecolor=blue]{hyperref}
+
+\renewcommand{\arraystretch}{1.3}
+\setlength{\emergencystretch}{3em}
+
+% Subsecciones en línea propia
+\makeatletter
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}%
+  {.8\linespacing\@plus\linespacing}{.4\linespacing}%
+  {\normalfont\bfseries}}
+\makeatother
+
+\title{Informe de progreso II - 13/12/2026}
+\author{Mikel Garzón Gomes - 1671653}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\section{Información inicial}
+
+En esta entrega tengo por objetivo presentar el progreso del proyecto durante
+la etapa de desarrollo, junto a los cambios que se han producido en los
+objetivos, en la arquitectura y en las fechas de finalización de las tareas.
+
+Las tareas correspondientes a esta etapa son el \textbf{prototipo funcional de
+la aplicación} y los \textbf{ajustes de arquitectura y validación}. Además, se
+ha adelantado la implementación de un primer conjunto de \textbf{medidas de
+seguridad}, que se presentan en una sección propia. En este documento explicaré
+qué se ha desarrollado, cómo se ha validado y qué decisiones de diseño del
+Informe de Progreso I se han tenido que rectificar al enfrentarlas a la
+implementación real.
+
+\section{Estado del proyecto}
+
+\subsection{Objetivos originales y estado actual}
+
+Los objetivos de esta etapa y su estado se pueden ver en la siguiente tabla.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{p{3.5cm} p{1.5cm} p{7cm}}
+\toprule
+\textbf{Obj. original} & \textbf{Estado} & \textbf{Observación} \\
+\midrule
+Prototipo funcional de la aplicación & Done & Aplicación iOS en SwiftUI que
+envía y recibe mensajes cifrados E2EE entre dos usuarios, con la criptografía
+portada a una librería en C. \\
+Ajustes de arquitectura y validación & Done & Red de nodos con replicación,
+validación con pruebas unitarias, de interoperabilidad y de extremo a extremo
+con dos simuladores. \\
+Medidas de seguridad & Done (parcial) & Se han implementado cinco medidas de
+seguridad; App Attest queda diseñado pero no implementado. \\
+Preparación del informe de progreso II & In progress & Este documento y la
+guía de seguridad (\textit{Security Guidance}). \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Nuevos objetivos identificados}
+
+Se han identificado dos nuevos objetivos: la redacción de una \textbf{guía de
+seguridad}~\cite{security_guidance} con la estructura que exige un proceso
+de certificación, ya redactada, y el estudio de cómo convertir los teléfonos en
+\textbf{nodos de red} completos (ver Sección~\ref{sec:validacion}).
+
+\subsection{Análisis de riesgos}
+
+El principal riesgo es técnico: la dirección de una nota no forma parte de los
+datos autenticados por el cifrado, por lo que un atacante puede volver a
+publicar una nota legítima en la dirección que el receptor está consultando y
+desincronizar la conversación. Se documenta como debilidad conocida, ya que
+corregirla modifica el formato de los mensajes. Además, las pruebas se han
+realizado únicamente en simuladores; las medidas que dependen del hardware
+requieren un dispositivo físico para validarse por completo.
+
+\section{Seguimiento y planificación}
+
+\subsection{Resumen de actividades del periodo}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{p{3.2cm} p{2.1cm} p{1.9cm} p{2cm} p{3.4cm}}
+\toprule
+\textbf{Tarea} & \textbf{Fechas planificadas} & \textbf{Fechas reales} &
+\textbf{Desviación} & \textbf{Causa y acción correctora} \\
+\midrule
+Prototipo funcional de la aplicación & 13/11--21/11 & 22/11--26/11 &
++5 días & El retraso del informe de progreso I desplazó el inicio. \\
+Ajustes de arquitectura y validación & 22/11--30/11 & 26/11--10/12 &
++10 días & El cambio a una red P2P real y la retirada de Bonjour alargaron la
+etapa. \\
+Medidas de seguridad & No planificada & 29/11--29/11 & -- & Se ha adelantado
+para reducir la carga de la etapa final. \\
+Preparación del informe de progreso II & 01/12--13/12 & 10/12--13/12 &
+0 días & Se entrega en la fecha prevista. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Cronograma actualizado}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.9\textwidth]{Gantt}
+    \caption{Diagrama de Gantt actualizado, generado con Obsidian.}
+    \label{gantt}
+\end{figure}
+
+\section{Metodología aplicada}
+
+Actualmente estoy en la cuarta etapa de la metodología Agile planteada, que
+corresponde a la de \textbf{desarrollo}. El trabajo se ha organizado en
+iteraciones cortas con un entregable verificable, registradas en un
+repositorio \texttt{git} y cerradas con pruebas automáticas.
+
+\section{Prototipo funcional de la aplicación}
+
+El prototipo se compone de tres partes, que sustituyen la interfaz de terminal
+planteada en el Informe de Progreso I por una aplicación móvil nativa:
+
+\begin{itemize}
+\item \textbf{Librería criptográfica en C (\texttt{libe2ee}):} el
+\textit{backend} original en Python se ha portado a C para poder compilarlo
+como librería y utilizarlo desde Swift. Implementa el Double
+Ratchet~\cite{double_ratchet} con cifrado de cabeceras, el relleno
+Padmé~\cite{padme} y la derivación de direcciones del tablón, además del núcleo
+del tablón de notas (DAG). Utiliza CommonCrypto de Apple para SHA-256, HMAC y
+AES, y Monocypher~\cite{monocypher} para X25519.
+\item \textbf{Aplicación iOS (\texttt{xat}):} desarrollada en SwiftUI con
+Xcode, compatible a partir de iOS 18. Ofrece la lista de chats, la creación y
+aceptación de invitaciones mediante código QR o texto, la pantalla de
+conversación y una pantalla de red con el estado de los nodos.
+\item \textbf{Nodos públicos en Python:} servidores HTTPS que almacenan las
+notas cifradas, las replican entre ellos y se las sirven a los teléfonos.
+\end{itemize}
+
+\subsection{Funcionamiento}
+
+\textbf{Emparejamiento.} Se realiza fuera de banda: el usuario A genera una
+invitación de 129 bytes (secreto compartido, claves de cabecera y su clave
+pública X25519) que muestra como código QR. El usuario B la escanea y envía un
+primer mensaje oculto que inicializa la sesión.
+
+\textbf{Envío.} El mensaje se rellena con Padmé, se cifra con el Double
+Ratchet y se empaqueta en una \textit{nota} que referencia dos notas recientes
+del tablón y lleva una prueba de trabajo (\textit{Proof of Work}). Cada nota
+deriva la dirección de la siguiente a partir de su clave de mensaje, por lo
+que cada mensaje se publica en una dirección distinta.
+
+\textbf{Recepción.} El teléfono sincroniza su copia del tablón con los nodos y
+busca notas en la dirección que espera. Las notas que no se pueden descifrar se
+descartan sin modificar el estado de la sesión.
+
+\subsection{Cambios respecto al diseño}
+
+Al implementar el diseño se han rectificado varias decisiones:
+
+\begin{itemize}
+\item La \textit{blockchain} con bloques periódicos se ha sustituido por un
+\textbf{DAG de notas}: cada nota referencia a dos notas anteriores y se valida
+con una prueba de trabajo por mensaje. Este mecanismo actúa como protección
+anti-spam y anti-Sybil sin necesidad de tokens ni de una autoridad emisora.
+\item No se ha integrado la red Tor ni el \textit{batching} de mensajes, que
+quedan como trabajo futuro.
+\item La interfaz de terminal se ha sustituido por una aplicación iOS, ya que
+el objetivo final es la certificación de una aplicación móvil.
+\end{itemize}
+
+\section{Ajustes de arquitectura y validación}
+\label{sec:validacion}
+
+\subsection{Ajustes de arquitectura}
+
+La primera versión funcional dependía de un único nodo: si este caía, todas las
+conversaciones quedaban bloqueadas. Para eliminar este punto único de fallo se
+han realizado los siguientes ajustes:
+
+\begin{itemize}
+\item \textbf{Replicación entre nodos:} cada nodo compara periódicamente su
+inventario con el de los demás y descarga las notas que le faltan.
+\item \textbf{Intercambio de pares:} el primer nodo solo sirve para entrar en
+la red. El teléfono aprende y guarda la lista de todos los nodos conocidos, y
+sigue funcionando mientras cualquiera de ellos esté activo.
+\item \textbf{Teléfonos como pares de datos:} cada teléfono guarda su propia
+copia del tablón, mina sus notas y valida todas las que recibe, por lo que no
+necesita confiar en ningún nodo.
+\end{itemize}
+
+También se probó la comunicación directa entre teléfonos de la misma red local
+mediante Bonjour. Finalmente se ha retirado, ya que solo funciona dentro de la
+red local, e iOS suspende las aplicaciones en segundo plano y los operadores no
+permiten conexiones entrantes a los teléfonos. Por tanto, los teléfonos son
+pares completos para los datos, pero no para la red.
+
+\subsection{Validación}
+
+La validación se ha realizado con pruebas automáticas en cada componente:
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{p{4.2cm} p{8.2cm}}
+\toprule
+\textbf{Prueba} & \textbf{Resultado} \\
+\midrule
+Librería en C & 8.770 comprobaciones del protocolo y 2.385 del tablón sin
+fallos, también con detección de errores de memoria. \\
+Interoperabilidad C--Python & 833 mensajes de Python a C y 815 de C a Python
+descifrados con direcciones idénticas; 28 y 20 notas con el mismo
+\textit{hash} en ambos lenguajes. \\
+Nodos & 55 comprobaciones de replicación y 32 de identidad del nodo. \\
+Aplicación & 96 pruebas unitarias. \\
+Extremo a extremo & Dos simuladores con tres nodos: conversación, caída del
+nodo inicial, recuperación de un nodo reiniciado y persistencia tras reiniciar
+la aplicación. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La portabilidad a C también reveló un fallo en la implementación en Python: el
+estado de la sesión avanzaba antes de verificar el mensaje, de modo que una
+nota falsa bloqueaba la conversación. Ambas versiones restauran ahora el estado
+si el descifrado falla.
+
+\section{Medidas de seguridad implementadas}
+
+Siguiendo la línea de las medidas exigidas por EMVCo~\cite{emvco_sbmp} y por
+OWASP MASVS~\cite{masvs}, se han implementado las siguientes medidas:
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{p{2.8cm} p{5.2cm} p{4.4cm}}
+\toprule
+\textbf{Medida} & \textbf{Implementación} & \textbf{Limitación} \\
+\midrule
+Protección MiTM & Cada nodo tiene una clave permanente y la aplicación fija
+(\textit{pinning}) su huella SHA-256 en el primer contacto o a partir de la
+introducida por el usuario. Si la clave cambia, se rechaza la conexión. &
+Un atacante presente en el primer contacto puede imponer su clave
+(\textit{TOFU}). \\
+\textit{Dynamic tampering} & Detección de depurador, indicios de
+\textit{jailbreak}, librerías de \textit{hooking} inyectadas (Frida, Substrate)
+y coherencia del paquete. Una política central decide la reacción. & Medidas
+disuasorias: en un dispositivo controlado por el atacante se pueden
+desactivar. \\
+\textit{Patching} & App Attest diseñado: la interfaz del cliente existe pero no
+se utiliza. & Requiere un servidor verificador, una cuenta de desarrollador y
+un dispositivo físico. \\
+Ingeniería inversa & Configuración de compilación endurecida: eliminación de
+símbolos y del código de depuración. El binario pasa de 1,94\,MB y 4.906
+símbolos a 907\,KB y 1 símbolo. & No es una ofuscación de código; esta se
+realiza con herramientas comerciales. \\
+Datos sensibles & Todos los datos locales (sesiones, claves del ratchet,
+historial, invitaciones y tablón) se cifran con una clave P-256 que nunca sale
+del Secure Enclave. & Protege los datos en reposo, no una aplicación
+desbloqueada en ejecución. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+El Secure Enclave solo admite claves P-256, por lo que no puede contener
+directamente las claves X25519 del Double Ratchet. Por este motivo se utiliza
+para \textit{envolver} el almacenamiento: los datos se cifran con una clave
+derivada de un intercambio con la clave del Secure Enclave~\cite{apple_platform}.
+
+\subsection{Capacidades y limitaciones del atacante}
+
+La siguiente tabla resume, para cada tipo de atacante considerado, qué puede
+hacer y qué le impide el diseño actual.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{p{2.6cm} p{4.6cm} p{5.2cm}}
+\toprule
+\textbf{Atacante} & \textbf{Capacidades} & \textbf{Limitaciones} \\
+\midrule
+Observador de red & Ver qué IP se conecta a qué nodo y cuándo, y el tamaño
+del tráfico. & No ve el contenido ni el destinatario: el tráfico va por TLS,
+los mensajes están cifrados y rellenados con Padmé. \\
+Interceptor activo (MiTM) & Situarse entre el móvil y un nodo. & El
+\textit{pinning} rechaza cualquier clave distinta de la fijada; solo tiene
+éxito si está presente en el primer contacto. \\
+Nodo malicioso & Ver la IP del móvil y las direcciones que consulta; retener o
+retrasar notas. & No puede leer, falsificar ni alterar notas: el móvil verifica
+el \textit{hash} y la prueba de trabajo, y obtiene las notas retenidas de otros
+nodos. \\
+Participante del tablón & Leer todas las notas cifradas y publicar cualquier
+nota, pagando la prueba de trabajo. & No puede descifrar mensajes; las notas
+basura se descartan sin alterar la sesión, salvo la debilidad descrita en el
+análisis de riesgos. \\
+Acceso físico al dispositivo & Copiar los ficheros de la aplicación. & Los
+datos en disco están cifrados con una clave que no sale del Secure Enclave. \\
+Dispositivo comprometido (\textit{jailbreak}, depurador) & Leer la memoria de
+la aplicación en ejecución y desactivar las comprobaciones locales. & No puede
+extraer la clave del Secure Enclave; las comprobaciones de integridad dificultan
+el análisis, pero no lo impiden. \\
+Poseedor de una invitación filtrada & Unirse a la conversación en lugar del
+contacto legítimo. & No puede leer conversaciones ya establecidas, que usan
+otras claves. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Todas estas medidas, junto con el modelo de amenazas completo y la gestión de
+claves, se describen con detalle en la guía de seguridad del
+proyecto~\cite{security_guidance}.
+
+\section{Conclusiones}
+
+Se concluye que el prototipo cumple el objetivo de esta etapa: dos usuarios
+pueden intercambiar mensajes cifrados de extremo a extremo a través de una red
+de nodos sin un punto único de fallo.
+
+\begin{itemize}
+    \item Portar la criptografía a C ha permitido utilizarla desde iOS y ha
+    servido para detectar un fallo de seguridad en la implementación original.
+    \item Las restricciones de iOS (suspensión en segundo plano y ausencia de
+    conexiones entrantes) obligan a depender de nodos públicos siempre activos.
+    Convertir los teléfonos en nodos de red completos queda como línea de
+    trabajo futuro.
+    \item Las medidas de seguridad implementadas son disuasorias frente a un
+    atacante con control del dispositivo; la verificación en servidor (App
+    Attest) es el único mecanismo no evadible y se plantea para la siguiente
+    etapa.
+\end{itemize}
+
+\section{Uso de la IA generativa}
+
+En esta etapa el uso de herramientas de inteligencia artificial (IA) generativa
+ha sido más intenso que en las anteriores:
+
+\textbf{Asistencia en la escritura de código.} Se han utilizado agentes de IA
+para generar gran parte del código a partir de especificaciones y decisiones de
+diseño definidas por el autor. Cada entrega se ha validado con pruebas
+automáticas y revisada por el autor.
+
+\textbf{Revisión de seguridad.} Como apoyo para detectar debilidades en el
+código; las decisiones sobre qué corregir y qué documentar han sido del autor.
+
+\textbf{Gestión de citaciones y corrección ortográfica.} Como en las etapas
+anteriores.
+
+Se mantiene la premisa de no delegar en estas herramientas la toma de
+decisiones ni la generación de ideas, debido a la \textit{alucinación}
+inherente a los modelos de lenguaje de gran escala.
+
+\begin{thebibliography}{9}
+
+\bibitem{emvco_sbmp}
+EMVCo, LLC. (2025). \textit{EMV Software-Based Mobile Payment (SBMP) Security
+Requirements} (Versión 1.5) [Especificación técnica].
+\url{https://www.emvco.com/processes/software-based-mobile-payment-evaluation-process/}
+
+\bibitem{double_ratchet}
+Perrin, T., y Marlinspike, M. (2016, noviembre).
+\textit{The Double Ratchet Algorithm}. Signal Foundation.
+\url{https://signal.org/docs/specifications/doubleratchet/}.
+Accedido en noviembre de 2026.
+
+\bibitem{padme}
+Nikitin, K., Barman, L., Lueks, W., Underwood, M., Hubaux, J.-P., y Ford, B.
+(2019). Reducing Metadata Leakage from Encrypted Files and Communication with
+PURBs. \textit{Proceedings on Privacy Enhancing Technologies}, 2019(4), 6--33.
+\url{https://doi.org/10.2478/popets-2019-0056}
+
+\bibitem{monocypher}
+Vaillant, L. \textit{Monocypher: Boring crypto that simply works} (Versión
+4.0.2). \url{https://monocypher.org/}. Accedido en noviembre de 2026.
+
+\bibitem{masvs}
+OWASP Foundation. \textit{OWASP Mobile Application Security Verification
+Standard (MASVS)}, versión 2. \url{https://mas.owasp.org/MASVS/}.
+Accedido en noviembre de 2026.
+
+\bibitem{security_guidance}
+Garzón Gomes, M. (2026). \textit{Security Guidance: xat, E2EE chat over a
+decentralized public bulletin board} [Documentación técnica del proyecto].
+\url{https://github.com/MkProgramer33/Xat/tree/main/docs/security-guidance}
+
+\bibitem{apple_platform}
+Apple Inc. \textit{Apple Platform Security}.
+\url{https://support.apple.com/guide/security/welcome/web}.
+Accedido en noviembre de 2026.
+
+\end{thebibliography}
+
+\newpage
+\appendix
+\section{Anexo: capturas del prototipo}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.3\textwidth]{chat_A}\hspace{1em}
+    \includegraphics[width=0.3\textwidth]{chat_B}
+    \caption{Conversación cifrada entre los dos simuladores (usuario A a la
+    izquierda y usuario B a la derecha).}
+    \label{anexo-chat}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.3\textwidth]{network}\hspace{1em}
+    \includegraphics[width=0.3\textwidth]{icon}
+    \caption{Pantalla de red tras la caída del nodo inicial: los nodos
+    aprendidos siguen sincronizando y cada uno tiene su clave fijada
+    (izquierda). Icono de la aplicación en la pantalla de inicio (derecha).}
+    \label{anexo-red}
+\end{figure}
+
+\end{document}
